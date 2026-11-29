@@ -28,6 +28,12 @@ android {
                 keyPassword = System.getenv("KEY_PASS") ?: System.getenv("KEYSTORE_PASS")
             }
         }
+        create("debugConfig") {
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
     namespace = "ir.mariaplayer"
     compileSdk = 36
@@ -49,10 +55,13 @@ android {
                 "proguard-rules.pro"
             )
         }
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("debugConfig")
+        }
     }
     splits {
         abi {
-            isEnable = true
+            isEnable = false
             reset()
             include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
             isUniversalApk = true
