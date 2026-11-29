@@ -64,6 +64,21 @@ object PlaybackPrefs {
         } catch (_: Exception) { null }
     }
 
+    fun observePositions(context: Context): Flow<Map<Long, Long>> =
+        context.dataStore.data.map { p ->
+            val json = p[KEY_POSITIONS] ?: return@map emptyMap()
+            try {
+                val obj = JSONObject(json)
+                val out = HashMap<Long, Long>(obj.length())
+                obj.keys().forEach { k ->
+                    val tid = k.toLongOrNull() ?: return@forEach
+                    val pos = obj.optLong(k, 0L)
+                    if (pos > 0L) out[tid] = pos
+                }
+                out
+            } catch (_: Exception) { emptyMap() }
+        }
+
     suspend fun clearPosition(context: Context, trackId: Long) {
         PlaybackDiagnostics.clearPositionCalls.incrementAndGet()
         context.dataStore.edit { p ->

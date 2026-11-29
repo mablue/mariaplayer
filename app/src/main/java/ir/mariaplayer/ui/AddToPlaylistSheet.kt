@@ -32,6 +32,7 @@ import ir.mariaplayer.data.Collection
 import ir.mariaplayer.data.CollectionRepository
 import ir.mariaplayer.data.CollectionRule
 import ir.mariaplayer.data.Track
+import ir.mariaplayer.i18n.LocalStrings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -45,6 +46,7 @@ fun AddToPlaylistSheet(
 ) {
     if (tracks.isEmpty()) { onDismiss(); return }
     val context = LocalContext.current
+    val strings = LocalStrings.current
     val localScope = rememberCoroutineScope()
     val scope = workScope ?: localScope
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -60,16 +62,19 @@ fun AddToPlaylistSheet(
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(Modifier.fillMaxWidth()) {
             Text(
-                if (tracks.size == 1) "Add to playlist" else "Add ${tracks.size} tracks to playlist",
+                if (tracks.size == 1) strings.addToPlaylistTitle
+                else strings.addTracksToPlaylistTitle(tracks.size),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             )
             if (tracks.size == 1) {
-                Text(tracks[0].title,
+                Text(
+                    tracks[0].title,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 20.dp))
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                )
             }
             LazyColumn(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                 items(targets, key = { it.id }) { c ->
@@ -77,7 +82,7 @@ fun AddToPlaylistSheet(
                         headlineContent = { Text(c.label) },
                         supportingContent = {
                             val n = (c.rule as? CollectionRule.Manual)?.trackIds?.size ?: 0
-                            Text("$n tracks")
+                            Text(strings.tracksUnit(n))
                         },
                         modifier = Modifier.clickable {
                             scope.launch {
@@ -86,9 +91,10 @@ fun AddToPlaylistSheet(
                                     if (CollectionRepository.addTrack(context, c.id, t.id)) added++ else dup++
                                 }
                                 val msg = when {
-                                    added == 0 -> "Already in ${c.label}"
-                                    dup == 0 -> if (tracks.size == 1) "Added to ${c.label}" else "Added $added to ${c.label}"
-                                    else -> "Added $added, $dup already in ${c.label}"
+                                    added == 0 -> strings.alreadyInPlaylist(c.label)
+                                    dup == 0 -> if (tracks.size == 1) strings.addedToPlaylist(c.label)
+                                    else strings.addedCountToPlaylist(added, c.label)
+                                    else -> strings.addedPartialToPlaylist(added, dup, c.label)
                                 }
                                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
@@ -100,7 +106,7 @@ fun AddToPlaylistSheet(
                 item {
                     ListItem(
                         headlineContent = {
-                            Text("+ New playlist", color = MaterialTheme.colorScheme.primary)
+                            Text(strings.newPlaylistItem, color = MaterialTheme.colorScheme.primary)
                         },
                         modifier = Modifier.clickable { newName = ""; newNameDialog = true },
                     )
@@ -113,11 +119,11 @@ fun AddToPlaylistSheet(
     if (newNameDialog) {
         AlertDialog(
             onDismissRequest = { newNameDialog = false },
-            title = { Text("New playlist") },
+            title = { Text(strings.newPlaylistDialogTitle) },
             text = {
                 OutlinedTextField(
                     value = newName, onValueChange = { newName = it },
-                    singleLine = true, placeholder = { Text("Name") },
+                    singleLine = true, placeholder = { Text(strings.namePlaceholder) },
                 )
             },
             confirmButton = {
@@ -127,20 +133,23 @@ fun AddToPlaylistSheet(
                         val name = newName.trim()
                         scope.launch {
                             val id = CollectionRepository.create(
-                                context, name, CollectionRule.Manual(emptyList()))
+                                context, name, CollectionRule.Manual(emptyList())
+                            )
                             for (t in tracks) CollectionRepository.addTrack(context, id, t.id)
-                            Toast.makeText(context,
-                                if (tracks.size == 1) "Created $name and added track"
-                                else "Created $name with ${tracks.size} tracks",
-                                Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                context,
+                                if (tracks.size == 1) strings.createdPlaylistSingle(name)
+                                else strings.createdPlaylistMulti(name, tracks.size),
+                                Toast.LENGTH_SHORT,
+                            ).show()
                         }
                         newNameDialog = false
                         onDismiss()
                     },
-                ) { Text("Create") }
+                ) { Text(strings.createLabel) }
             },
             dismissButton = {
-                TextButton(onClick = { newNameDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { newNameDialog = false }) { Text(strings.cancelLabel) }
             },
         )
     }

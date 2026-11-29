@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import ir.mariaplayer.audio.AudioProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -451,6 +452,7 @@ object CollectionRepository {
         trashedIds: Set<Long> = emptySet(),
         blacklistedIds: Set<Long> = emptySet(),
         excludeIds: Set<Long> = emptySet(),
+        profiles: Map<Long, AudioProfile> = emptyMap(),
     ): List<Track> {
         // Trash همیشه نمای Trash است — نه فیلتر جهانی.
         if (collection.id == TRASH_ID) {
@@ -462,7 +464,7 @@ object CollectionRepository {
                 val byId = allTracks.associateBy { it.id }
                 r.trackIds.mapNotNull { byId[it] }
             }
-            else -> allTracks.filter { r.matches(it) }
+            else -> allTracks.filter { r.matches(it, profiles[it.id]) }
         }
         // excludeIds = ترک‌هایی که در collection دیگری با excludeFromOthers=true هستند.
         // خود collectionِ partition از exclusion معاف است (collection.id نباید در excludeIds باشد).
@@ -483,6 +485,7 @@ object CollectionRepository {
         collections: List<Collection>,
         trashedIds: Set<Long> = emptySet(),
         blacklistedIds: Set<Long> = emptySet(),
+        profiles: Map<Long, AudioProfile> = emptyMap(),
     ): Set<Long> {
         val partitions = collections.filter {
             it.excludeFromOthers && it.id != TRASH_ID && it.id != ALL_ID
@@ -496,7 +499,7 @@ object CollectionRepository {
                     val byId = allTracks.associateBy { it.id }
                     r.trackIds.mapNotNull { byId[it] }
                 }
-                else -> allTracks.filter { r.matches(it) }
+                else -> allTracks.filter { r.matches(it, profiles[it.id]) }
             }
             for (t in base) {
                 if (t.id !in trashedIds && t.id !in blacklistedIds) out += t.id
@@ -543,6 +546,21 @@ object CollectionRepository {
                 put("type", "not")
                 put("rule", encodeRule(rule.rule))
             }
+            is CollectionRule.Tempo -> {
+                put("type", "tempo")
+                if (rule.minBpm == null) put("minBpm", JSONObject.NULL) else put("minBpm", rule.minBpm)
+                if (rule.maxBpm == null) put("maxBpm", JSONObject.NULL) else put("maxBpm", rule.maxBpm)
+            }
+            is CollectionRule.Energy -> {
+                put("type", "energy")
+                if (rule.minEnergy == null) put("minEnergy", JSONObject.NULL) else put("minEnergy", rule.minEnergy)
+                if (rule.maxEnergy == null) put("maxEnergy", JSONObject.NULL) else put("maxEnergy", rule.maxEnergy)
+            }
+            is CollectionRule.Brightness -> {
+                put("type", "brightness")
+                if (rule.minBrightness == null) put("minBrightness", JSONObject.NULL) else put("minBrightness", rule.minBrightness)
+                if (rule.maxBrightness == null) put("maxBrightness", JSONObject.NULL) else put("maxBrightness", rule.maxBrightness)
+            }
         }
     }
 
@@ -579,6 +597,15 @@ object CollectionRepository {
         "duration" -> CollectionRule.Duration(
             minMs = if (o.isNull("minMs")) null else o.getLong("minMs"),
             maxMs = if (o.isNull("maxMs")) null else o.getLong("maxMs"))
+        "tempo" -> CollectionRule.Tempo(
+            minBpm = if (o.isNull("minBpm")) null else o.getInt("minBpm"),
+            maxBpm = if (o.isNull("maxBpm")) null else o.getInt("maxBpm"))
+        "energy" -> CollectionRule.Energy(
+            minEnergy = if (o.isNull("minEnergy")) null else o.getInt("minEnergy"),
+            maxEnergy = if (o.isNull("maxEnergy")) null else o.getInt("maxEnergy"))
+        "brightness" -> CollectionRule.Brightness(
+            minBrightness = if (o.isNull("minBrightness")) null else o.getInt("minBrightness"),
+            maxBrightness = if (o.isNull("maxBrightness")) null else o.getInt("maxBrightness"))
         "types" -> {
             // backward-compat: old data had CollectionRule.Types. Since C46b
             // removed the concept, degrade to an empty Manual collection so

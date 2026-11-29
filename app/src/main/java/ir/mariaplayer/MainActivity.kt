@@ -1,140 +1,171 @@
 package ir.mariaplayer
 
-import androidx.compose.foundation.shape.RoundedCornerShape
-
 import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.IntentFilter
-import android.net.Uri
-import android.provider.MediaStore
-import android.widget.Toast
 import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import ir.mariaplayer.playback.LocalPlaybackRepository
-import ir.mariaplayer.playback.rememberPlaybackRepository
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
-import androidx.media3.common.Player
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.session.MediaController
+import ir.mariaplayer.audio.FitVibe
+import ir.mariaplayer.audio.FlowMode
 import ir.mariaplayer.data.Collection
 import ir.mariaplayer.data.CollectionRepository
 import ir.mariaplayer.data.CollectionRule
-import ir.mariaplayer.data.LibraryPrefs
-import ir.mariaplayer.data.LibraryScanner
-import ir.mariaplayer.data.PlaybackPrefs
 import ir.mariaplayer.data.SortMode
 import ir.mariaplayer.data.Track
+import ir.mariaplayer.i18n.AppLanguage
+import ir.mariaplayer.i18n.LocalStrings
 import ir.mariaplayer.playback.ACTION_TRACK_DELETED
-import ir.mariaplayer.playback.EXTRA_DELETED_URI
 import ir.mariaplayer.playback.EXTRA_DELETED_TRACK_ID
+import ir.mariaplayer.playback.EXTRA_DELETED_URI
+import ir.mariaplayer.playback.LocalPlaybackRepository
 import ir.mariaplayer.playback.NowPlayingBar
 import ir.mariaplayer.playback.NowPlayingScreen
 import ir.mariaplayer.playback.rememberPlayerController
-import ir.mariaplayer.ui.MariaPlayerTheme
-import ir.mariaplayer.ui.GlassTrackRow
 import ir.mariaplayer.ui.AboutDialog
 import ir.mariaplayer.ui.AddToPlaylistSheet
+import ir.mariaplayer.ui.CollectionBar
+import ir.mariaplayer.ui.CollectionRuleEditor
+import ir.mariaplayer.ui.GlassTrackRow
+import ir.mariaplayer.ui.LyricsDisplayScreen
+import ir.mariaplayer.ui.MariaPlayerTheme
 import ir.mariaplayer.ui.PermissionScreen
 import ir.mariaplayer.ui.SelfTestScreen
-import ir.mariaplayer.ui.LyricsDisplayScreen
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.sqrt
 
 class MainActivity : ComponentActivity() {
+    private val viewModel: MariaViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { MariaPlayerTheme { AppRoot() } }
+        setContent {
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            MariaPlayerTheme(dynamicAccent = uiState.accentColor) {
+                CompositionLocalProvider(
+                    LocalStrings provides uiState.strings,
+                    LocalLayoutDirection provides if (uiState.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                ) {
+                    AppRoot(viewModel = viewModel, uiState = uiState)
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun AppRoot() {
+private fun AppRoot(
+    viewModel: MariaViewModel,
+    uiState: MariaUiState,
+) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val s = LocalStrings.current
     val scope = rememberCoroutineScope()
-    val snackbarHostState = androidx.compose.runtime.remember { SnackbarHostState() }
+    val snackbarHostState = remember { SnackbarHostState() }
 
     if (Build.VERSION.SDK_INT >= 33) {
         val launcher = rememberLauncherForActivityResult(
@@ -143,36 +174,93 @@ private fun AppRoot() {
         LaunchedEffect(Unit) { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
     }
 
-    var hasAudio by remember { mutableStateOf(LibraryScanner.hasAudioPermission(context)) }
-    if (!hasAudio) {
-        PermissionScreen(onGranted = { hasAudio = true })
+    if (!uiState.hasAudioPermission) {
+        PermissionScreen(onGranted = { viewModel.onPermissionGranted() })
         return
     }
 
-    var rawTracks by remember { mutableStateOf<List<Track>?>(null) }
-    var pendingDeleteUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingDeleteTitle by remember { mutableStateOf("") }
-
-    LaunchedEffect(hasAudio) {
-        if (hasAudio) rawTracks = LibraryScanner.scan(context)
+    val controller = rememberPlayerController()
+    DisposableEffect(controller) {
+        viewModel.bindController(controller)
+        onDispose { viewModel.bindController(null) }
+    }
+    LaunchedEffect(controller, uiState.tracks) {
+        viewModel.seedInitialQueueWhenTracksReady(controller)
     }
 
-    val tracks: List<Track>? = rawTracks
+    // Lifecycle-aware Shake-to-Skip sensor listener (requires 0 runtime permissions)
+    val latestStrings by rememberUpdatedState(s)
+    DisposableEffect(uiState.shakeToSkipEnabled, lifecycleOwner) {
+        if (!uiState.shakeToSkipEnabled) {
+            onDispose { }
+        } else {
+            val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            val accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            val gravity = FloatArray(3)
+            var initialized = false
+            var lastShakeMs = 0L
 
+            val sensorListener = object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent) {
+                    if (!initialized) {
+                        gravity[0] = event.values[0]
+                        gravity[1] = event.values[1]
+                        gravity[2] = event.values[2]
+                        initialized = true
+                        return
+                    }
+                    val alpha = 0.8f
+                    gravity[0] = alpha * gravity[0] + (1f - alpha) * event.values[0]
+                    gravity[1] = alpha * gravity[1] + (1f - alpha) * event.values[1]
+                    gravity[2] = alpha * gravity[2] + (1f - alpha) * event.values[2]
+                    val lx = event.values[0] - gravity[0]
+                    val ly = event.values[1] - gravity[1]
+                    val lz = event.values[2] - gravity[2]
+                    val linearMag = sqrt(lx * lx + ly * ly + lz * lz)
+                    if (linearMag > 16.5f) {
+                        val now = SystemClock.elapsedRealtime()
+                        val snap = viewModel.playbackRepository.state.value
+                        if (now - lastShakeMs > 1_800L && snap.isPlaying && snap.hasNext) {
+                            lastShakeMs = now
+                            viewModel.playbackRepository.skipNext()
+                            Toast.makeText(
+                                context,
+                                latestStrings.shakeSkippedToast,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                }
 
-    val deleteLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        val uri = pendingDeleteUri
-        val title = pendingDeleteTitle
-        pendingDeleteUri = null
-        if (result.resultCode == android.app.Activity.RESULT_OK && uri != null) {
-            Toast.makeText(context, "Deleted: $title", Toast.LENGTH_SHORT).show()
-            context.sendBroadcast(
-                Intent(ACTION_TRACK_DELETED)
-                    .setPackage(context.packageName)
-                    .putExtra(EXTRA_DELETED_URI, uri.toString())
-            )
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+            }
+
+            fun register() {
+                if (accel != null) {
+                    initialized = false
+                    sensorManager.registerListener(sensorListener, accel, SensorManager.SENSOR_DELAY_UI)
+                }
+            }
+
+            fun unregister() {
+                sensorManager?.unregisterListener(sensorListener)
+            }
+
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> register()
+                    Lifecycle.Event.ON_PAUSE -> unregister()
+                    else -> Unit
+                }
+            }
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                register()
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                unregister()
+            }
         }
     }
 
@@ -181,13 +269,8 @@ private fun AppRoot() {
             override fun onReceive(c: Context?, i: Intent?) {
                 if (i?.action == ACTION_TRACK_DELETED) {
                     val deletedUri = i.getStringExtra(EXTRA_DELETED_URI)
-                    if (deletedUri != null) {
-                        rawTracks = rawTracks?.filterNot { it.contentUri == deletedUri }
-                    }
                     val tid = i.getLongExtra(EXTRA_DELETED_TRACK_ID, -1L)
-                    if (tid > 0L) {
-                        scope.launch { CollectionRepository.permanentDelete(context, tid) }
-                    }
+                    viewModel.onTrackDeletedBroadcast(deletedUri, tid)
                 }
             }
         }
@@ -201,99 +284,21 @@ private fun AppRoot() {
         onDispose { try { context.unregisterReceiver(receiver) } catch (_: Exception) {} }
     }
 
-    // tracks populated by LaunchedEffect above; deleted items removed in receiver
-    val controller = rememberPlayerController()
-    val repository = rememberPlaybackRepository(controller)
-    val librarySnapshot by repository.state.collectAsState()
-    val libraryPlayingTrackId = librarySnapshot.trackId
     val libraryListState = rememberLazyListState()
     var lastAutoScrolledTid by remember { mutableStateOf<Long?>(null) }
-    var shuffleOn by remember { mutableStateOf(controller?.shuffleModeEnabled ?: false) }
     var screen by rememberSaveable { mutableStateOf("library") }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var lyricsFromNowPlaying by rememberSaveable { mutableStateOf(false) }
     var pendingTrackForPlaylist by remember { mutableStateOf<Track?>(null) }
-
-    // PR-L20-fix: system back button returns to library instead of
-    // exiting the app. Handles every non-library screen here so
-    // individual screens don't need their own BackHandler.
-    BackHandler(enabled = screen != "library") {
-        screen = "library"
-    }
-    BackHandler(enabled = showNowPlaying) { showNowPlaying = false }
-
-    var sortMode by remember { mutableStateOf(SortMode.TITLE) }
-    var prefsLoaded by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        sortMode = LibraryPrefs.readSort(context)
-        prefsLoaded = true
-    }
-    LaunchedEffect(sortMode, prefsLoaded) {
-        if (prefsLoaded) LibraryPrefs.saveSort(context, sortMode)
-    }
-
-    var collections by remember { mutableStateOf<List<Collection>>(emptyList()) }
-    var trashedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var blacklistedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var selectedCollectionId by rememberSaveable { mutableStateOf(CollectionRepository.ALL_ID) }
     var showNewCollectionDialog by remember { mutableStateOf(false) }
     var collectionToEdit by remember { mutableStateOf<Collection?>(null) }
-    LaunchedEffect(Unit) {
-        CollectionRepository.initializeIfNeeded(context)
-        CollectionRepository.ensureTrash(context)
-        CollectionRepository.ensureSystemDefaults(context)
-        CollectionRepository.migrateDefaultLabelsToEmoji(context)
-        CollectionRepository.observe(context).collectLatest { collections = it }
-    }
-    LaunchedEffect(Unit) {
-        CollectionRepository.observeTrashIds(context).collectLatest { trashedIds = it }
-    }
-    LaunchedEffect(Unit) {
-        CollectionRepository.observeBlacklistedIds(context).collectLatest { blacklistedIds = it }
-    }
-    val selectedCollection = remember(collections, selectedCollectionId) {
-        collections.firstOrNull { it.id == selectedCollectionId } ?: collections.firstOrNull()
-    }
-    val favorites: Set<Long> = remember(collections) {
-        (collections.firstOrNull { it.id == CollectionRepository.FAVORITES_ID }?.rule as? CollectionRule.Manual)
-            ?.trackIds?.toSet() ?: emptySet()
-    }
+    var showFitToTimeDialog by remember { mutableStateOf(false) }
+    var showLanguageDialog by remember { mutableStateOf(false) }
 
-    var query by rememberSaveable { mutableStateOf("") }
-    var folderFilter by rememberSaveable { mutableStateOf("") }
-
-    val excludedIds: Set<Long> = remember(tracks, collections, trashedIds, blacklistedIds) {
-        val base = tracks ?: return@remember emptySet()
-        CollectionRepository.computeExcludedIds(base, collections, trashedIds, blacklistedIds)
-    }
-
-    val visible: List<Track>? = remember(tracks, query, sortMode, folderFilter, selectedCollection, trashedIds, blacklistedIds, excludedIds) {
-        val base = tracks ?: return@remember null
-        val ownExcluded: Set<Long> = if (selectedCollection?.excludeFromOthers == true) {
-            // collection خودِ partition — نباید خودش را حذف کند
-            val ownIds = CollectionRepository.resolveTracks(base, selectedCollection, trashedIds, blacklistedIds)
-                .map { it.id }.toSet()
-            excludedIds - ownIds
-        } else excludedIds
-        val inCollection = selectedCollection?.let { CollectionRepository.resolveTracks(base, it, trashedIds, blacklistedIds, ownExcluded) }
-            ?: base.filter { it.id !in trashedIds && it.id !in blacklistedIds && it.id !in ownExcluded }
-        val q = query.trim().lowercase()
-        inCollection.asSequence()
-            .filter { t ->
-                (folderFilter.isEmpty() || t.folder == folderFilter) &&
-                (q.isEmpty() ||
-                    t.title.lowercase().contains(q) ||
-                    t.artist?.lowercase()?.contains(q) == true ||
-                    t.album?.lowercase()?.contains(q) == true)
-            }
-            .sortedWith(comparatorFor(sortMode))
-            .toList()
-    }
-
-    LaunchedEffect(libraryPlayingTrackId, visible) {
-        val tid = libraryPlayingTrackId ?: return@LaunchedEffect
+    LaunchedEffect(uiState.playback.trackId, uiState.visibleTracks) {
+        val tid = uiState.playback.trackId ?: return@LaunchedEffect
         if (lastAutoScrolledTid == tid) return@LaunchedEffect
-        val list = visible ?: return@LaunchedEffect
+        val list = uiState.visibleTracks ?: return@LaunchedEffect
         val idx = list.indexOfFirst { it.id == tid }
         if (idx < 0) return@LaunchedEffect
         lastAutoScrolledTid = tid
@@ -304,352 +309,403 @@ private fun AppRoot() {
         } else {
             val top = info.viewportStartOffset
             val bottom = info.viewportEndOffset
-            val itemTop = item.offset
-            val itemBottom = item.offset + item.size
-            when {
-                itemTop < top -> libraryListState.animateScrollToItem(idx)
-                itemBottom > bottom -> {
-                    val off = -(bottom - top - item.size)
-                    libraryListState.animateScrollToItem(idx, off)
-                }
+            if (item.offset < top) {
+                libraryListState.animateScrollToItem(idx)
+            } else if (item.offset + item.size > bottom) {
+                libraryListState.animateScrollToItem(idx, -(bottom - top - item.size))
             }
         }
     }
 
-    LaunchedEffect(controller, tracks) {
-        val c = controller ?: return@LaunchedEffect
-        val list = tracks ?: return@LaunchedEffect
-        if (c.mediaItemCount > 0) return@LaunchedEffect
-        if (list.isEmpty()) return@LaunchedEffect
-        val saved = PlaybackPrefs.read(context)
-        val idx = saved.trackId?.let { id -> list.indexOfFirst { it.id == id } } ?: -1
-        if (idx < 0) return@LaunchedEffect
-        val pos = saved.trackId?.let { PlaybackPrefs.readPosition(context, it) }
-            ?: saved.positionMs
-        playQueue(c, list, idx, pos, autoPlay = false)
-        shuffleOn = c.shuffleModeEnabled
-    }
+    BackHandler(enabled = screen != "library") { screen = "library" }
+    BackHandler(enabled = showNowPlaying) { showNowPlaying = false }
 
     if (showNewCollectionDialog) {
-        ir.mariaplayer.ui.CollectionRuleEditor(
-            title = "New collection",
+        CollectionRuleEditor(
+            title = s.newSmartListTitle,
             initialLabel = "",
             initialRule = CollectionRule.Manual(emptyList()),
             initialExclude = false,
-            allTracks = tracks,
-            confirmLabel = "Create",
+            allTracks = uiState.tracks,
+            confirmLabel = s.createLabel,
             onDismiss = { showNewCollectionDialog = false },
             onSave = { label, rule, exclude ->
-                scope.launch {
-                    val id = CollectionRepository.create(context, label, rule, exclude)
-                    selectedCollectionId = id
-                }
+                viewModel.createCollection(label, rule, exclude)
                 showNewCollectionDialog = false
             },
+            audioProfiles = uiState.audioProfiles,
+            onRequestAnalyze = { viewModel.startAudioAnalysis(forceRescan = false) },
         )
     }
+
     collectionToEdit?.let { coll ->
-        ir.mariaplayer.ui.CollectionRuleEditor(
-            title = "Edit collection",
+        CollectionRuleEditor(
+            title = s.editSmartListTitle,
             initialLabel = coll.label,
             initialRule = coll.rule,
             initialExclude = coll.excludeFromOthers,
-            allTracks = tracks,
-            confirmLabel = "Save",
+            allTracks = uiState.tracks,
+            confirmLabel = s.saveLabel,
             onDismiss = { collectionToEdit = null },
             onSave = { label, rule, exclude ->
-                scope.launch { CollectionRepository.update(context, coll.id, label, rule, exclude) }
+                viewModel.updateCollection(coll.id, label, rule, exclude)
                 collectionToEdit = null
             },
-            onDelete = {
-                scope.launch {
-                    CollectionRepository.delete(context, coll.id)
-                    if (selectedCollectionId == coll.id) selectedCollectionId = CollectionRepository.ALL_ID
+            onDelete = if (!coll.isSystem) {
+                {
+                    viewModel.deleteCollection(coll.id)
+                    collectionToEdit = null
                 }
-                collectionToEdit = null
+            } else null,
+            audioProfiles = uiState.audioProfiles,
+            onRequestAnalyze = { viewModel.startAudioAnalysis(forceRescan = false) },
+        )
+    }
+
+    if (showFitToTimeDialog) {
+        FitToTimeDialog(
+            onDismiss = { showFitToTimeDialog = false },
+            onStartMix = { mins, vibe ->
+                showFitToTimeDialog = false
+                val (count, totalMins) = viewModel.launchFitToTimeMix(mins, vibe)
+                val msg = if (count > 0) s.fitMixToast(count, totalMins) else s.noMatchingTracks
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             },
         )
     }
 
-    CompositionLocalProvider(LocalPlaybackRepository provides repository) {
-    if (showNowPlaying) {
-        NowPlayingScreen(
-            controller = controller,
-            onClose = { showNowPlaying = false },
-            onLyricsClick = {
-                lyricsFromNowPlaying = true
-                showNowPlaying = false
-                screen = "lyrics_display"
+    if (showLanguageDialog) {
+        LanguagePickerDialog(
+            currentLanguage = uiState.language,
+            onSelect = { lang ->
+                viewModel.setLanguage(lang)
+                showLanguageDialog = false
             },
-            allTracks = tracks,
-            favorites = favorites,
-            onToggleFavorite = { id ->
-                scope.launch { CollectionRepository.toggleFavorite(context, id) }
-            },
-            onDeleteRequest = { t ->
-                scope.launch {
-                    CollectionRepository.trash(context, t.id)
-                    Toast.makeText(context, "Moved to Trash", Toast.LENGTH_SHORT).show()
-                }
-                showNowPlaying = false
-            },
+            onDismiss = { showLanguageDialog = false },
         )
-    } else {
-    when {
-        screen == "lyrics_display" -> {
-            LyricsDisplayScreen(controller, onBack = {
-                if (lyricsFromNowPlaying) {
-                    lyricsFromNowPlaying = false
-                    showNowPlaying = true
-                }
-                screen = "library"
-            })
-        }
+    }
 
-        screen == "selftest" -> {
-            SelfTestScreen(onBack = { screen = "library" })
-        }
-
-        else -> LibraryScreen(
-        allTracks = tracks,
-        visible = visible,
-        listState = libraryListState,
-        playingTrackId = libraryPlayingTrackId,
-        scanning = tracks == null,
-        controller = controller,
-        shuffleOn = shuffleOn,
-        sortMode = sortMode,
-        onSortChange = { sortMode = it },
-        query = query,
-        onQueryChange = { query = it },
-        folderFilter = folderFilter,
-        onFolderFilterChange = { folderFilter = it },
-        favorites = favorites,
-        onToggleFavorite = { id -> scope.launch { CollectionRepository.toggleFavorite(context, id) } },
-        onShuffleClick = {
-            val c = controller ?: return@LibraryScreen
-            val list = visible ?: return@LibraryScreen
-            val pool = list
-            if (c.mediaItemCount == 0 && pool.isNotEmpty()) {
-                playQueue(c, pool, 0, 0L, autoPlay = true)
-                c.shuffleModeEnabled = true
-            } else {
-                c.shuffleModeEnabled = !c.shuffleModeEnabled
-            }
-            shuffleOn = c.shuffleModeEnabled
-        },
-        onTrackClick = { t ->
-            val c = controller ?: return@LibraryScreen
-            val list = visible ?: return@LibraryScreen
-            val idx = list.indexOfFirst { it.id == t.id }
-            if (idx >= 0) playQueue(c, list, idx, 0L, autoPlay = true)
-        },
-        onTrackLongClick = { t -> pendingTrackForPlaylist = t },
-        onLyricsClick = { screen = "lyrics_display" },
-        onSelfTestClick = { screen = "selftest" },
-        onNowPlayingExpand = { showNowPlaying = true },
-        collections = collections,
-        selectedCollectionId = selectedCollection?.id ?: "",
-        onSelectCollection = { selectedCollectionId = it.id },
-        onAddCollection = { showNewCollectionDialog = true },
-        onEditCollection = { collectionToEdit = it },
-        onDeleteRequest = { t ->
-            scope.launch {
-                CollectionRepository.trash(context, t.id)
-                val result = snackbarHostState.showSnackbar(
-                    message = "Moved to Trash: ${t.title}",
-                    actionLabel = "Undo",
-                    duration = SnackbarDuration.Short,
+    CompositionLocalProvider(LocalPlaybackRepository provides viewModel.playbackRepository) {
+        if (showNowPlaying) {
+            val activeId = uiState.playback.trackId
+            NowPlayingScreen(
+                controller = controller,
+                onClose = { showNowPlaying = false },
+                onLyricsClick = {
+                    lyricsFromNowPlaying = true
+                    showNowPlaying = false
+                    screen = "lyrics_display"
+                },
+                allTracks = uiState.tracks,
+                favorites = uiState.favorites,
+                onToggleFavorite = { viewModel.toggleFavorite(it) },
+                onDeleteRequest = { t ->
+                    viewModel.trashTrack(t.id)
+                    Toast.makeText(context, s.movedToTrashToast(t.title), Toast.LENGTH_SHORT).show()
+                    showNowPlaying = false
+                },
+                activeProfile = uiState.activeProfile,
+                activeArt = uiState.activeArt,
+                bookmarks = activeId?.let { uiState.bookmarks[it] }.orEmpty(),
+                onAddBookmark = { tid, pos, lbl -> viewModel.addBookmark(tid, pos, lbl) },
+                onRemoveBookmark = { tid, bid -> viewModel.removeBookmark(tid, bid) },
+                onAddToPlaylist = { t -> pendingTrackForPlaylist = t },
+                onSimilarRadioClick = {
+                    viewModel.applySmartFlow(FlowMode.SIMILAR_VIBE)
+                    Toast.makeText(
+                        context,
+                        s.flowAppliedToast(FlowMode.SIMILAR_VIBE.shortLabel(s)),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                },
+            )
+        } else {
+            when (screen) {
+                "lyrics_display" -> LyricsDisplayScreen(
+                    controller = controller,
+                    onBack = {
+                        if (lyricsFromNowPlaying) {
+                            lyricsFromNowPlaying = false
+                            showNowPlaying = true
+                        }
+                        screen = "library"
+                    },
                 )
-                if (result == SnackbarResult.ActionPerformed) {
-                    CollectionRepository.restore(context, t.id)
+                "selftest" -> SelfTestScreen(onBack = { screen = "library" })
+                else -> LibraryScreen(
+                    uiState = uiState,
+                    listState = libraryListState,
+                    controller = controller,
+                    snackbarHostState = snackbarHostState,
+                    onSortChange = { viewModel.setSortMode(it) },
+                    onQueryChange = { viewModel.setQuery(it) },
+                    onFolderFilterChange = { viewModel.setFolderFilter(it) },
+                    onToggleFavorite = { viewModel.toggleFavorite(it) },
+                    onShuffleClick = { viewModel.toggleShuffle() },
+                    onTrackClick = { viewModel.onTrackClick(it) },
+                    onHookPreview = { viewModel.onPreviewHook(it) },
+                    onTrackLongClickAddPlaylist = { pendingTrackForPlaylist = it },
+                    onApplyFlow = { mode ->
+                        if (mode == null) {
+                            viewModel.playbackRepository.clearSmartFlowMode()
+                        } else {
+                            viewModel.applySmartFlow(mode)
+                            Toast.makeText(
+                                context,
+                                s.flowAppliedToast(mode.shortLabel(s)),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                    onOpenFitToTime = { showFitToTimeDialog = true },
+                    onOpenLanguagePicker = { showLanguageDialog = true },
+                    onToggleSkipIntro = { viewModel.setSkipIntro(it) },
+                    onToggleShakeToSkip = { viewModel.setShakeToSkip(it) },
+                    onStartAnalysis = { force -> viewModel.startAudioAnalysis(force) },
+                    onLyricsClick = { screen = "lyrics_display" },
+                    onSelfTestClick = { screen = "selftest" },
+                    onNowPlayingExpand = { showNowPlaying = true },
+                    onSelectCollection = { viewModel.selectCollection(it.id) },
+                    onAddCollection = { showNewCollectionDialog = true },
+                    onEditCollection = { collectionToEdit = it },
+                    onDeleteRequest = { t ->
+                        viewModel.trashTrack(t.id)
+                        scope.launch {
+                            val result = snackbarHostState.showSnackbar(
+                                message = s.movedToTrashToast(t.title),
+                                actionLabel = s.undoLabel,
+                                duration = SnackbarDuration.Short,
+                            )
+                            if (result == SnackbarResult.ActionPerformed) {
+                                viewModel.restoreTrack(t.id)
+                            }
+                        }
+                    },
+                    onPermanentDeleteRequest = { t ->
+                        context.startActivity(Intent(context, DeleteActivity::class.java).apply {
+                            putExtra(DeleteActivity.EXTRA_URI, t.contentUri)
+                            putExtra(DeleteActivity.EXTRA_TITLE, t.title)
+                            putExtra(EXTRA_DELETED_TRACK_ID, t.id)
+                        })
+                    },
+                    onRestoreRequest = { t ->
+                        viewModel.restoreTrack(t.id)
+                        Toast.makeText(context, s.restoredToast, Toast.LENGTH_SHORT).show()
+                    },
+                    onRestoreAll = {
+                        viewModel.restoreAllTrash()
+                        Toast.makeText(context, s.allRestoredToast, Toast.LENGTH_SHORT).show()
+                    },
+                    onEmptyTrash = {
+                        viewModel.emptyTrash()
+                        Toast.makeText(context, s.trashEmptiedToast, Toast.LENGTH_SHORT).show()
+                    },
+                    onBulkTrash = { ids ->
+                        viewModel.trashTracks(ids)
+                        Toast.makeText(context, s.movedBulkToTrashToast(ids.size), Toast.LENGTH_SHORT).show()
+                    },
+                )
+            }
+        }
+
+        pendingTrackForPlaylist?.let { pending ->
+            AddToPlaylistSheet(listOf(pending), scope) { pendingTrackForPlaylist = null }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FitToTimeDialog(
+    onDismiss: () -> Unit,
+    onStartMix: (Int, FitVibe) -> Unit,
+) {
+    val s = LocalStrings.current
+    var selectedMinutes by remember { mutableIntStateOf(25) }
+    var selectedVibe by remember { mutableStateOf(FitVibe.BALANCED) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s.fitToTimeTitle, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    s.fitToTimeSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(15, 25, 40, 60).forEach { mins ->
+                        FilterChip(
+                            selected = selectedMinutes == mins,
+                            onClick = { selectedMinutes = mins },
+                            label = { Text(s.fitMinutesLabel(mins)) },
+                        )
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val vibes = listOf(
+                        FitVibe.BALANCED to s.vibeBalanced,
+                        FitVibe.WORKOUT to s.vibeWorkout,
+                        FitVibe.CHILL to s.vibeChill,
+                    )
+                    vibes.forEach { (vibe, label) ->
+                        FilterChip(
+                            selected = selectedVibe == vibe,
+                            onClick = { selectedVibe = vibe },
+                            label = { Text(label) },
+                        )
+                    }
                 }
             }
         },
-        snackbarHostState = snackbarHostState,
-        onPermanentDeleteRequest = { t ->
-            // permanentDelete moved to broadcast receiver — only fires AFTER
-            // the system delete dialog succeeds. If user taps Deny, the track
-            // stays in Trash untouched.
-            context.startActivity(Intent(context, DeleteActivity::class.java).apply {
-                putExtra(DeleteActivity.EXTRA_URI, t.contentUri)
-                putExtra(DeleteActivity.EXTRA_TITLE, t.title)
-                putExtra(EXTRA_DELETED_TRACK_ID, t.id)
-            })
-        },
-        onRestoreRequest = { t ->
-            scope.launch {
-                CollectionRepository.restore(context, t.id)
-                Toast.makeText(context, "Restored", Toast.LENGTH_SHORT).show()
+        confirmButton = {
+            TextButton(onClick = { onStartMix(selectedMinutes, selectedVibe) }) {
+                Text(s.startMixLabel, fontWeight = FontWeight.Bold)
             }
         },
-        onRestoreAll = {
-            scope.launch {
-                CollectionRepository.restoreAll(context)
-                Toast.makeText(context, "All restored", Toast.LENGTH_SHORT).show()
-            }
-        },
-        onEmptyTrash = {
-            scope.launch {
-                CollectionRepository.emptyTrash(context)
-                Toast.makeText(context, "Trash emptied", Toast.LENGTH_SHORT).show()
-            }
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(s.cancelLabel) }
         },
     )
-    }
-    }
-
-    pendingTrackForPlaylist?.let { pending ->
-        AddToPlaylistSheet(listOf(pending), scope) { pendingTrackForPlaylist = null }
-    }
-    }
 }
 
-
-private fun playQueue(
-    c: MediaController?,
-    tracks: List<Track>,
-    startIndex: Int,
-    startPositionMs: Long,
-    autoPlay: Boolean,
+@Composable
+private fun LanguagePickerDialog(
+    currentLanguage: AppLanguage,
+    onSelect: (AppLanguage) -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    if (c == null || tracks.isEmpty()) return
-    if (startIndex !in tracks.indices) return
-    val items = tracks.map { t ->
-        MediaItem.Builder()
-            .setMediaId(t.id.toString())
-            .setUri(t.contentUri)
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(t.title).setArtist(t.artist).setAlbumTitle(t.album)
-                    .setExtras(Bundle().apply {
-                        putString("filename", t.filename)
-                        putString("folder", t.folder)
-                        putLong("durationMs", t.durationMs)
-                    })
-                    .build()
-            )
-            .build()
-    }
-    c.setMediaItems(items, startIndex, startPositionMs)
-    c.repeatMode = Player.REPEAT_MODE_ALL
-    c.prepare()
-    if (autoPlay) c.play()
+    val s = LocalStrings.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s.languageMenu, fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                AppLanguage.entries.forEach { lang ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onSelect(lang) }
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = lang == currentLanguage,
+                            onClick = { onSelect(lang) },
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            lang.nativeName,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (lang == currentLanguage) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(s.closeLabel) }
+        },
+    )
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LibraryScreen(
-    allTracks: List<Track>?,
-    visible: List<Track>?,
+    uiState: MariaUiState,
     listState: LazyListState,
-    playingTrackId: Long?,
-    scanning: Boolean,
     controller: MediaController?,
-    shuffleOn: Boolean,
-    sortMode: SortMode,
+    snackbarHostState: SnackbarHostState,
     onSortChange: (SortMode) -> Unit,
-    query: String,
     onQueryChange: (String) -> Unit,
-    folderFilter: String,
     onFolderFilterChange: (String) -> Unit,
-    favorites: Set<Long>,
     onToggleFavorite: (Long) -> Unit,
     onShuffleClick: () -> Unit,
     onTrackClick: (Track) -> Unit,
-    onDeleteRequest: (Track) -> Unit,
-    onPermanentDeleteRequest: (Track) -> Unit,
-    onRestoreRequest: (Track) -> Unit,
-    snackbarHostState: SnackbarHostState,
-    onRestoreAll: () -> Unit,
-    onEmptyTrash: () -> Unit,
-    onTrackLongClick: (Track) -> Unit,
+    onHookPreview: (Track) -> Unit,
+    onTrackLongClickAddPlaylist: (Track) -> Unit,
+    onApplyFlow: (FlowMode?) -> Unit,
+    onOpenFitToTime: () -> Unit,
+    onOpenLanguagePicker: () -> Unit,
+    onToggleSkipIntro: (Boolean) -> Unit,
+    onToggleShakeToSkip: (Boolean) -> Unit,
+    onStartAnalysis: (Boolean) -> Unit,
     onLyricsClick: () -> Unit,
     onSelfTestClick: () -> Unit,
     onNowPlayingExpand: () -> Unit,
-    collections: List<Collection>,
-    selectedCollectionId: String,
     onSelectCollection: (Collection) -> Unit,
     onAddCollection: () -> Unit,
     onEditCollection: (Collection) -> Unit,
+    onDeleteRequest: (Track) -> Unit,
+    onPermanentDeleteRequest: (Track) -> Unit,
+    onRestoreRequest: (Track) -> Unit,
+    onRestoreAll: () -> Unit,
+    onEmptyTrash: () -> Unit,
+    onBulkTrash: (List<Long>) -> Unit,
 ) {
+    val s = LocalStrings.current
     var sortMenuOpen by remember { mutableStateOf(false) }
     var folderMenuOpen by remember { mutableStateOf(false) }
+    var flowMenuOpen by remember { mutableStateOf(false) }
+    var toolsMenuOpen by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var showBulkDeleteDialog by remember { mutableStateOf(false) }
     var showEmptyTrashDialog by remember { mutableStateOf(false) }
-    val isTrashTab = selectedCollectionId == CollectionRepository.TRASH_ID
+    var showBulkAddDialog by remember { mutableStateOf(false) }
+    var searchActive by remember { mutableStateOf(false) }
+    var showAbout by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val visible = uiState.visibleTracks
+    val isTrashTab = uiState.selectedCollectionId == CollectionRepository.TRASH_ID
 
     if (showEmptyTrashDialog) {
         AlertDialog(
             onDismissRequest = { showEmptyTrashDialog = false },
-            title = { Text("Empty Trash?") },
-            text = { Text("This cannot be undone. Permanently removes ${visible?.size ?: 0} track(s) from the library.") },
+            title = { Text(s.emptyTrashTitle) },
+            text = { Text(s.emptyTrashBody(visible?.size ?: 0)) },
             confirmButton = {
                 TextButton(onClick = {
                     showEmptyTrashDialog = false
                     onEmptyTrash()
-                }) { Text("Empty", color = MaterialTheme.colorScheme.error) }
+                }) { Text(s.emptyTrashAction, color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
-                TextButton(onClick = { showEmptyTrashDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showEmptyTrashDialog = false }) { Text(s.cancelLabel) }
             },
         )
-    }
-    var showBulkAddDialog by remember { mutableStateOf(false) }
-    var searchActive by remember { mutableStateOf(false) }
-    var showAbout by remember { mutableStateOf(false) }
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val bulkDeleteLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK) {
-            val selected = visible?.filter { it.id in selectedIds } ?: emptyList()
-            for (t in selected) {
-                context.sendBroadcast(
-                    android.content.Intent(ir.mariaplayer.playback.ACTION_TRACK_DELETED)
-                        .setPackage(context.packageName)
-                        .putExtra(ir.mariaplayer.playback.EXTRA_DELETED_URI, t.contentUri)
-                )
-            }
-            android.widget.Toast.makeText(
-                context, "Deleted ${selected.size}",
-                android.widget.Toast.LENGTH_SHORT
-            ).show()
-            selectionMode = false
-            selectedIds = emptySet()
-        }
     }
 
     if (showBulkDeleteDialog) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { showBulkDeleteDialog = false },
-            title = { androidx.compose.material3.Text("Move ${selectedIds.size} to Trash?") },
-            text = { androidx.compose.material3.Text("You can restore any track from the Trash tab.") },
+            title = { Text(s.bulkTrashTitle(selectedIds.size)) },
+            text = { Text(s.bulkTrashBody) },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    val selected = visible?.filter { it.id in selectedIds } ?: emptyList()
-                    scope.launch {
-                        for (t in selected) CollectionRepository.trash(context, t.id)
-                        Toast.makeText(
-                            context, "Moved ${selected.size} to Trash",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+                TextButton(onClick = {
+                    val ids = visible?.filter { it.id in selectedIds }?.map { it.id } ?: emptyList()
+                    onBulkTrash(ids)
                     selectionMode = false
                     selectedIds = emptySet()
                     showBulkDeleteDialog = false
-                }) { androidx.compose.material3.Text("Trash") }
+                }) { Text(s.moveAction) }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { showBulkDeleteDialog = false }) {
-                    androidx.compose.material3.Text("Cancel")
-                }
+                TextButton(onClick = { showBulkDeleteDialog = false }) { Text(s.cancelLabel) }
             },
         )
     }
+
     if (showBulkAddDialog) {
         val selectedTracks = visible?.filter { it.id in selectedIds } ?: emptyList()
         if (selectedTracks.isNotEmpty()) {
@@ -667,9 +723,14 @@ private fun LibraryScreen(
         AboutDialog { showAbout = false }
     }
 
-    val folderList = remember(allTracks) {
-        allTracks?.map { it.folder }?.filter { it.isNotEmpty() }?.distinct()?.sorted()
-            ?: emptyList()
+    val searchFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(searchActive) {
+        if (searchActive) searchFocusRequester.requestFocus()
+    }
+
+    BackHandler(enabled = searchActive) {
+        searchActive = false
+        onQueryChange("")
     }
 
     BackHandler(enabled = selectionMode) {
@@ -677,298 +738,518 @@ private fun LibraryScreen(
         selectedIds = emptySet()
     }
 
-    Scaffold(
-        topBar = {
-            if (selectionMode) {
-                TopAppBar(
-                    title = { Text("${selectedIds.size} selected") },
-                    navigationIcon = {
-                        IconButton(onClick = {
-                            selectionMode = false
-                            selectedIds = emptySet()
-                        }) {
-                            Icon(painter = painterResource(R.drawable.ic_close),
-                                contentDescription = "Cancel selection")
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { showBulkDeleteDialog = true }) {
-                            Icon(painter = painterResource(R.drawable.ic_delete),
-                                contentDescription = "Delete selected")
-                        }
-                        IconButton(onClick = { showBulkAddDialog = true }) {
-                            Icon(painter = painterResource(R.drawable.ic_playlist),
-                                contentDescription = "Add to playlist")
-                        }
-                        IconButton(onClick = {
-                            val selected = visible?.filter { it.id in selectedIds } ?: emptyList()
-                            if (selected.isNotEmpty()) {
-                                val uris = ArrayList(selected.map { android.net.Uri.parse(it.contentUri) })
-                                val share = android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).apply {
-                                    type = "audio/*"
-                                    putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, uris)
-                                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                context.startActivity(
-                                    android.content.Intent.createChooser(share, "Share ${selected.size} tracks")
-                                )
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        MaterialTheme.colorScheme.background,
+                        MaterialTheme.colorScheme.background,
+                    )
+                )
+            ),
+    ) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                if (selectionMode) {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                        title = { Text(s.selectedCount(selectedIds.size)) },
+                        navigationIcon = {
+                            IconButton(onClick = {
                                 selectionMode = false
                                 selectedIds = emptySet()
+                            }) {
+                                Icon(painterResource(R.drawable.ic_close), s.cancelLabel)
                             }
-                        }) {
-                            Icon(painter = painterResource(R.drawable.ic_share),
-                                contentDescription = "Share selected")
-                        }
-                    }
-                )
-            } else {
-            TopAppBar(
-                navigationIcon = {
-                    if (searchActive) {
-                        IconButton(onClick = {
-                            searchActive = false
-                            onQueryChange("")
-                        }) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_close),
-                                contentDescription = "Close search",
-                            )
-                        }
-                    } else {
-                        IconButton(onClick = { showAbout = true }) {
-                            Image(
-                                painter = painterResource(R.drawable.ic_launcher_foreground),
-                                contentDescription = "About",
-                                modifier = Modifier.size(36.dp),
-                            )
-                        }
-                    }
-                },
-                title = {
-                    if (searchActive) {
-                        OutlinedTextField(
-                            value = query,
-                            onValueChange = onQueryChange,
-                            singleLine = true,
-                            placeholder = {
-                                Text("Search title, artist, album",
-                                    style = MaterialTheme.typography.bodyMedium)
-                            },
-                            shape = RoundedCornerShape(24.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(end = 4.dp),
-                        )
-                    }
-                },
-                actions = {
-                    val sz = Modifier.size(36.dp)
-                    val isz = Modifier.size(22.dp)
-                    Row(
-                        Modifier.horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                    if (isTrashTab && !visible.isNullOrEmpty()) {
-                        IconButton(onClick = onRestoreAll, modifier = sz) {
-                            Icon(painter = painterResource(R.drawable.ic_restore),
-                                contentDescription = "Restore all",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = isz)
-                        }
-                        IconButton(onClick = { showEmptyTrashDialog = true }, modifier = sz) {
-                            Icon(painter = painterResource(R.drawable.ic_delete),
-                                contentDescription = "Empty trash",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = isz)
-                        }
-                    }
-                    IconButton(onClick = { searchActive = true }, modifier = sz) {
-                        Icon(painter = painterResource(R.drawable.ic_search),
-                            contentDescription = "Search", modifier = isz)
-                    }
-                    IconButton(onClick = { onSelfTestClick() }, modifier = sz) {
-                        Icon(painter = painterResource(R.drawable.ic_self_test),
-                            contentDescription = "Self-test", modifier = isz)
-                    }
-                    Box {
-                        IconButton(onClick = { sortMenuOpen = true }, modifier = sz) {
-                            Icon(painter = painterResource(R.drawable.ic_sort),
-                                contentDescription = "Sort by ${sortMode.label}",
-                                modifier = isz)
-                        }
-                        DropdownMenu(expanded = sortMenuOpen,
-                            onDismissRequest = { sortMenuOpen = false },
-                            modifier = Modifier.heightIn(max = 400.dp)) {
-                            SortMode.entries.forEach { m ->
-                                DropdownMenuItem(text = { Text(m.label) },
-                                    onClick = { onSortChange(m); sortMenuOpen = false })
+                        },
+                        actions = {
+                            IconButton(onClick = { showBulkDeleteDialog = true }) {
+                                Icon(painterResource(R.drawable.ic_delete), s.deleteLabel)
                             }
-                        }
-                    }
-                    Box {
-                        IconButton(onClick = { folderMenuOpen = true }, modifier = sz) {
-                            Icon(painter = painterResource(R.drawable.ic_folder),
-                                contentDescription = if (folderFilter.isEmpty())
-                                    "Folder filter: all" else "Folder filter: $folderFilter",
-                                tint = if (folderFilter.isNotEmpty())
-                                    MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = isz)
-                        }
-                        DropdownMenu(expanded = folderMenuOpen,
-                            onDismissRequest = { folderMenuOpen = false },
-                            modifier = Modifier.heightIn(max = 400.dp)) {
-                            DropdownMenuItem(text = { Text("All folders") },
-                                onClick = { onFolderFilterChange(""); folderMenuOpen = false })
-                            folderList.forEach { f ->
-                                DropdownMenuItem(text = { Text(f) },
-                                    onClick = { onFolderFilterChange(f); folderMenuOpen = false })
+                            IconButton(onClick = { showBulkAddDialog = true }) {
+                                Icon(painterResource(R.drawable.ic_playlist), s.addToPlaylistTitle)
                             }
-                        }
-                    }
-                    IconButton(onClick = { onShuffleClick() }, modifier = sz) {
-                        Icon(painter = painterResource(R.drawable.ic_shuffle),
-                            contentDescription = if (shuffleOn) "Shuffle on" else "Shuffle off",
-                            tint = if (shuffleOn) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = isz)
-                    }
-                    }
-                },
-            )
-            }
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = { NowPlayingBar(controller, onLyricsClick, onExpand = onNowPlayingExpand) },
-    ) { inner ->
-        Column(Modifier.fillMaxSize().padding(inner)) {
-            ir.mariaplayer.ui.CollectionBar(
-                collections = collections,
-                selectedId = selectedCollectionId,
-                onSelect = onSelectCollection,
-                onAdd = onAddCollection,
-                onLongPress = onEditCollection,
-            )
-
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-                when {
-                    scanning -> CenterText("Scanning library...")
-                    visible.isNullOrEmpty() -> {
-                        val isFavTab = selectedCollectionId == CollectionRepository.FAVORITES_ID
-                        val msg = when {
-                            allTracks.isNullOrEmpty() ->
-                                "No audio files found.\nAdd music to /sdcard/Music, then reopen the app."
-                            query.isNotBlank() -> "No results for \"$query\""
-                            isFavTab -> "No favorites yet.\nTap the heart next to a track to add."
-                            isTrashTab -> "Trash is empty."
-                            folderFilter.isNotEmpty() -> "No tracks in \"$folderFilter\""
-                            else -> "No tracks match the current filters."
-                        }
-                        CenterText(msg)
-                    }
-                    else -> {
-                        val scope = rememberCoroutineScope()
-                        val sections = remember(visible, sortMode) {
-                            val list = visible
-                            if (list == null ||
-                                sortMode == SortMode.RECENT ||
-                                sortMode == SortMode.DURATION
-                            ) {
-                                emptyList()
+                            IconButton(onClick = {
+                                val selected = visible?.filter { it.id in selectedIds } ?: emptyList()
+                                if (selected.isNotEmpty()) {
+                                    val uris = ArrayList(selected.map { Uri.parse(it.contentUri) })
+                                    val share = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                                        type = "audio/*"
+                                        putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(share, s.shareTracksTitle(selected.size)))
+                                    selectionMode = false
+                                    selectedIds = emptySet()
+                                }
+                            }) {
+                                Icon(painterResource(R.drawable.ic_share), "Share")
+                            }
+                        },
+                    )
+                } else {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                        navigationIcon = {
+                            if (searchActive) {
+                                IconButton(onClick = {
+                                    searchActive = false
+                                    onQueryChange("")
+                                }) {
+                                    Icon(painterResource(R.drawable.ic_close), s.closeSearchDesc)
+                                }
                             } else {
-                                val keyOf: (Track) -> Char = when (sortMode) {
-                                    SortMode.TITLE -> { t -> t.title.firstOrNull()?.uppercaseChar() ?: '#' }
-                                    SortMode.ARTIST -> { t -> (t.artist ?: "").firstOrNull()?.uppercaseChar() ?: '#' }
-                                    SortMode.ALBUM -> { t -> (t.album ?: "").firstOrNull()?.uppercaseChar() ?: '#' }
-                                    else -> { _ -> '#' }
+                                IconButton(onClick = { showAbout = true }) {
+                                    Image(
+                                        painter = painterResource(R.drawable.ic_launcher_foreground),
+                                        contentDescription = s.aboutMenu,
+                                        modifier = Modifier.size(34.dp),
+                                    )
                                 }
-                                val firsts = LinkedHashMap<Char, Int>()
-                                list.forEachIndexed { idx, t ->
-                                    val c = keyOf(t)
-                                    if (!firsts.containsKey(c)) firsts[c] = idx
-                                }
-                                firsts.entries
-                                    .sortedWith(compareBy({ if (it.key == '#') 0 else 1 }, { it.key }))
-                                    .map { it.key.toString() to it.value }
                             }
-                        }
-                        var bubbleLetter by remember { mutableStateOf<String?>(null) }
-                        // auto-scroll moved to AppRoot (survives navigation)
-                        // idle poller removed (auto-scroll handled in AppRoot)
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(
-                                start = 12.dp,
-                                end = 12.dp,
-                                top = 8.dp,
-                                bottom = 16.dp,
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            items(visible, key = { it.id }) { t ->
-                                GlassTrackRow(
-                                    title = t.title,
-                                    subtitle = listOfNotNull(
-                                        t.artist, t.album, t.folder,
-                                        formatDuration(t.durationMs),
-                                    ).joinToString(" · "),
-                                    isFavorite = t.id in favorites,
-                                    onFavClick = { onToggleFavorite(t.id) },
-                                    onDeleteClick = {
-                                        if (isTrashTab) onPermanentDeleteRequest(t) else onDeleteRequest(t)
-                                    },
-                                    deleteIsPermanent = isTrashTab,
-                                    restoreMode = selectedCollectionId == CollectionRepository.TRASH_ID,
-                                    onRestoreClick = { onRestoreRequest(t) },
-                                    onClick = {
-                                        if (selectionMode) {
-                                            val next = if (t.id in selectedIds) selectedIds - t.id else selectedIds + t.id
-                                            selectedIds = next
-                                            if (next.isEmpty()) selectionMode = false
-                                        } else onTrackClick(t)
-                                    },
-                                    onLongClick = {
-                                        if (!selectionMode) {
-                                            selectionMode = true
-                                            selectedIds = setOf(t.id)
-                                        } else {
-                                            val next = if (t.id in selectedIds) selectedIds - t.id else selectedIds + t.id
-                                            selectedIds = next
-                                            if (next.isEmpty()) selectionMode = false
-                                        }
-                                    },
-                                    isActive = t.id == playingTrackId,
-                                    isSelected = t.id in selectedIds,
-                                    track = t,
-                                )
-                            }
-                        }
-                        AlphabetIndex(
-                            sections = sections,
-                            onLetterSelected = { index ->
-                                scope.launch { listState.scrollToItem(index) }
-                            },
-                            onLetterChange = { bubbleLetter = it },
-                            modifier = Modifier.align(Alignment.CenterEnd),
-                        )
-                        bubbleLetter?.let { letter ->
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(72.dp)
-                                    .background(
-                                        MaterialTheme.colorScheme.primaryContainer,
-                                        CircleShape,
+                        },
+                        title = {
+                            if (searchActive) {
+                                Surface(
+                                    shape = RoundedCornerShape(22.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
                                     ),
-                                contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(end = 10.dp)
+                                        .height(44.dp),
+                                ) {
+                                    Row(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_search),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Box(
+                                            modifier = Modifier.weight(1f),
+                                            contentAlignment = Alignment.CenterStart,
+                                        ) {
+                                            if (uiState.query.isEmpty()) {
+                                                Text(
+                                                    s.searchHint,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            BasicTextField(
+                                                value = uiState.query,
+                                                onValueChange = onQueryChange,
+                                                singleLine = true,
+                                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                ),
+                                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .focusRequester(searchFocusRequester),
+                                            )
+                                        }
+                                        if (uiState.query.isNotEmpty()) {
+                                            IconButton(
+                                                onClick = { onQueryChange("") },
+                                                modifier = Modifier.minimumInteractiveComponentSize().size(32.dp),
+                                            ) {
+                                                Icon(
+                                                    painterResource(R.drawable.ic_close),
+                                                    contentDescription = s.closeSearchDesc,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                Column {
+                                    Text(
+                                        s.appName,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                    )
+                                    val total = visible?.size ?: 0
+                                    val analyzed = uiState.audioProfiles.size
+                                    val sub = if (uiState.analysisProgress.active) {
+                                        s.analyzingProgress(uiState.analysisProgress.done, uiState.analysisProgress.total)
+                                    } else {
+                                        s.tracksCount(total, analyzed)
+                                    }
+                                    Text(
+                                        sub,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        },
+                        actions = {
+                            if (!searchActive) {
+                            val sz = Modifier.minimumInteractiveComponentSize().size(36.dp)
+                            val isz = Modifier.size(20.dp)
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState()),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    letter,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    fontSize = 32.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
+                                if (isTrashTab && !visible.isNullOrEmpty()) {
+                                    IconButton(onClick = onRestoreAll, modifier = sz) {
+                                        Icon(painterResource(R.drawable.ic_restore), s.undoLabel,
+                                            tint = MaterialTheme.colorScheme.primary, modifier = isz)
+                                    }
+                                    IconButton(onClick = { showEmptyTrashDialog = true }, modifier = sz) {
+                                        Icon(painterResource(R.drawable.ic_delete), s.emptyTrashAction,
+                                            tint = MaterialTheme.colorScheme.error, modifier = isz)
+                                    }
+                                }
+                                // Smart Flow DJ Pill
+                                Box {
+                                    val flowActive = uiState.playback.activeFlowMode != null
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (flowActive) MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (flowActive) MaterialTheme.colorScheme.secondary
+                                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                        ),
+                                        onClick = { flowMenuOpen = true },
+                                        modifier = Modifier.padding(end = 4.dp),
+                                    ) {
+                                        Text(
+                                            text = uiState.playback.activeFlowMode?.shortLabel(s) ?: s.flowChip,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (flowActive) MaterialTheme.colorScheme.secondary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = flowMenuOpen,
+                                        onDismissRequest = { flowMenuOpen = false },
+                                    ) {
+                                        FlowMode.entries.forEach { mode ->
+                                            DropdownMenuItem(
+                                                text = { Text(mode.localizedLabel(s)) },
+                                                onClick = {
+                                                    onApplyFlow(mode)
+                                                    flowMenuOpen = false
+                                                },
+                                            )
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text(s.fitToTimeMenu) },
+                                            onClick = {
+                                                flowMenuOpen = false
+                                                onOpenFitToTime()
+                                            },
+                                        )
+                                        if (uiState.playback.activeFlowMode != null) {
+                                            DropdownMenuItem(
+                                                text = { Text(s.flowClear) },
+                                                onClick = {
+                                                    onApplyFlow(null)
+                                                    flowMenuOpen = false
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+
+                                IconButton(onClick = { searchActive = !searchActive }, modifier = sz) {
+                                    Icon(painterResource(R.drawable.ic_search), s.searchDesc, modifier = isz)
+                                }
+
+                                Box {
+                                    IconButton(onClick = { sortMenuOpen = true }, modifier = sz) {
+                                        Icon(painterResource(R.drawable.ic_sort), s.sortDesc, modifier = isz)
+                                    }
+                                    DropdownMenu(
+                                        expanded = sortMenuOpen,
+                                        onDismissRequest = { sortMenuOpen = false },
+                                        modifier = Modifier.heightIn(max = 400.dp),
+                                    ) {
+                                        SortMode.entries.forEach { m ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text((if (m == uiState.sortMode) "✓ " else "   ") + m.localizedLabel(s))
+                                                },
+                                                onClick = { onSortChange(m); sortMenuOpen = false },
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Box {
+                                    IconButton(onClick = { folderMenuOpen = true }, modifier = sz) {
+                                        Icon(
+                                            painterResource(R.drawable.ic_folder),
+                                            contentDescription = s.folderFilterDesc,
+                                            tint = if (uiState.folderFilter.isNotEmpty())
+                                                MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = isz,
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = folderMenuOpen,
+                                        onDismissRequest = { folderMenuOpen = false },
+                                        modifier = Modifier.heightIn(max = 400.dp),
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text(s.allFolders) },
+                                            onClick = { onFolderFilterChange(""); folderMenuOpen = false },
+                                        )
+                                        uiState.folders.forEach { f ->
+                                            DropdownMenuItem(
+                                                text = { Text(f) },
+                                                onClick = { onFolderFilterChange(f); folderMenuOpen = false },
+                                            )
+                                        }
+                                    }
+                                }
+
+                                IconButton(onClick = onShuffleClick, modifier = sz) {
+                                    Icon(
+                                        painterResource(R.drawable.ic_shuffle),
+                                        contentDescription = s.shuffleDesc,
+                                        tint = if (uiState.playback.shuffleEnabled)
+                                            MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = isz,
+                                    )
+                                }
+
+                                Box {
+                                    IconButton(onClick = { toolsMenuOpen = true }, modifier = sz) {
+                                        Icon(painterResource(R.drawable.ic_settings), s.toolsDesc, modifier = isz)
+                                    }
+                                    DropdownMenu(
+                                        expanded = toolsMenuOpen,
+                                        onDismissRequest = { toolsMenuOpen = false },
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text(s.fitToTimeMenu) },
+                                            onClick = { toolsMenuOpen = false; onOpenFitToTime() },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(s.rescanRhythm) },
+                                            onClick = { onStartAnalysis(true); toolsMenuOpen = false },
+                                        )
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text((if (uiState.skipIntroEnabled) "✓ " else "   ") + s.skipIntroToggle)
+                                            },
+                                            onClick = { onToggleSkipIntro(!uiState.skipIntroEnabled); toolsMenuOpen = false },
+                                        )
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text((if (uiState.shakeToSkipEnabled) "✓ " else "   ") + s.shakeToSkipToggle)
+                                            },
+                                            onClick = { onToggleShakeToSkip(!uiState.shakeToSkipEnabled); toolsMenuOpen = false },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(s.languageMenu) },
+                                            onClick = { toolsMenuOpen = false; onOpenLanguagePicker() },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(s.selfTestMenu) },
+                                            onClick = { onSelfTestClick(); toolsMenuOpen = false },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(s.aboutMenu) },
+                                            onClick = { showAbout = true; toolsMenuOpen = false },
+                                        )
+                                    }
+                                }
+                            }
+                            }
+                        },
+                    )
+                }
+            },
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                NowPlayingBar(
+                    controller = controller,
+                    onLyricsClick = onLyricsClick,
+                    onExpand = onNowPlayingExpand,
+                    activeProfile = uiState.activeProfile,
+                    activeArt = uiState.activeArt,
+                )
+            },
+        ) { inner ->
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(inner)
+                    .widthIn(max = 720.dp)
+                    .align(Alignment.Center),
+            ) {
+                if (uiState.analysisProgress.active) {
+                    val frac = if (uiState.analysisProgress.total > 0) {
+                        uiState.analysisProgress.done.toFloat() / uiState.analysisProgress.total
+                    } else 0f
+                    LinearProgressIndicator(
+                        progress = { frac.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp),
+                    )
+                }
+
+                CollectionBar(
+                    collections = uiState.collections,
+                    selectedId = uiState.selectedCollectionId,
+                    onSelect = onSelectCollection,
+                    onAdd = onAddCollection,
+                    onLongPress = onEditCollection,
+                    counts = uiState.collectionCounts,
+                )
+
+                Box(Modifier.fillMaxWidth().weight(1f)) {
+                    when {
+                        uiState.scanning -> CenterText(s.scanningLibrary)
+                        visible.isNullOrEmpty() -> {
+                            val isFavTab = uiState.selectedCollectionId == CollectionRepository.FAVORITES_ID
+                            val msg = when {
+                                uiState.tracks.isNullOrEmpty() -> s.noAudioFound
+                                uiState.query.isNotBlank() -> s.noSearchResults(uiState.query)
+                                isFavTab -> s.noFavoritesYet
+                                isTrashTab -> s.trashEmpty
+                                uiState.folderFilter.isNotEmpty() -> s.noTracksInFolder(uiState.folderFilter)
+                                else -> s.noMatchingTracks
+                            }
+                            CenterText(msg)
+                        }
+                        else -> {
+                            val sections = remember(visible, uiState.sortMode) {
+                                if (uiState.sortMode in setOf(
+                                        SortMode.RECENT, SortMode.DURATION, SortMode.BPM, SortMode.ENERGY
+                                    )
+                                ) {
+                                    emptyList()
+                                } else {
+                                    val keyOf: (Track) -> Char = when (uiState.sortMode) {
+                                        SortMode.TITLE -> { t -> t.title.firstOrNull()?.uppercaseChar() ?: '#' }
+                                        SortMode.ARTIST -> { t -> (t.artist ?: "").firstOrNull()?.uppercaseChar() ?: '#' }
+                                        SortMode.ALBUM -> { t -> (t.album ?: "").firstOrNull()?.uppercaseChar() ?: '#' }
+                                        else -> { _ -> '#' }
+                                    }
+                                    val firsts = LinkedHashMap<Char, Int>()
+                                    visible.forEachIndexed { idx, t ->
+                                        val c = keyOf(t)
+                                        if (!firsts.containsKey(c)) firsts[c] = idx
+                                    }
+                                    firsts.entries
+                                        .sortedWith(compareBy({ if (it.key == '#') 0 else 1 }, { it.key }))
+                                        .map { it.key.toString() to it.value }
+                                }
+                            }
+                            var bubbleLetter by remember { mutableStateOf<String?>(null) }
+
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = 12.dp,
+                                    end = 16.dp,
+                                    top = 6.dp,
+                                    bottom = 18.dp,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(visible, key = { it.id }) { t ->
+                                    val isActive = t.id == uiState.playback.trackId
+                                    GlassTrackRow(
+                                        title = t.title,
+                                        subtitle = listOfNotNull(
+                                            t.artist, t.album, t.folder,
+                                            formatDuration(t.durationMs),
+                                        ).joinToString(" · "),
+                                        isFavorite = t.id in uiState.favorites,
+                                        onFavClick = { onToggleFavorite(t.id) },
+                                        onDeleteClick = {
+                                            if (isTrashTab) onPermanentDeleteRequest(t) else onDeleteRequest(t)
+                                        },
+                                        deleteIsPermanent = isTrashTab,
+                                        restoreMode = isTrashTab,
+                                        onRestoreClick = { onRestoreRequest(t) },
+                                        onHookPreviewClick = { onHookPreview(t) },
+                                        onClick = {
+                                            if (selectionMode) {
+                                                val next = if (t.id in selectedIds) selectedIds - t.id else selectedIds + t.id
+                                                selectedIds = next
+                                                if (next.isEmpty()) selectionMode = false
+                                            } else {
+                                                onTrackClick(t)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            if (!selectionMode) {
+                                                selectionMode = true
+                                                selectedIds = setOf(t.id)
+                                            } else {
+                                                val next = if (t.id in selectedIds) selectedIds - t.id else selectedIds + t.id
+                                                selectedIds = next
+                                                if (next.isEmpty()) selectionMode = false
+                                            }
+                                        },
+                                        isActive = isActive,
+                                        isPlaying = isActive && uiState.playback.isPlaying,
+                                        isSelected = t.id in selectedIds,
+                                        track = t,
+                                        profile = uiState.audioProfiles[t.id],
+                                        savedPositionMs = uiState.savedPositions[t.id] ?: 0L,
+                                    )
+                                }
+                            }
+
+                            AlphabetIndex(
+                                sections = sections,
+                                onLetterSelected = { index -> scope.launch { listState.scrollToItem(index) } },
+                                onLetterChange = { bubbleLetter = it },
+                                modifier = Modifier.align(Alignment.CenterEnd),
+                            )
+
+                            bubbleLetter?.let { letter ->
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .size(72.dp)
+                                        .background(
+                                            MaterialTheme.colorScheme.primaryContainer,
+                                            CircleShape,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        letter,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        fontSize = 32.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
                             }
                         }
                     }
@@ -978,24 +1259,14 @@ private fun LibraryScreen(
     }
 }
 
-private fun comparatorFor(mode: SortMode): Comparator<Track> = when (mode) {
-    SortMode.TITLE -> Comparator { a, b -> a.title.compareTo(b.title, ignoreCase = true) }
-    SortMode.ARTIST -> Comparator { a, b ->
-        val c = (a.artist ?: "\uFFFF").compareTo(b.artist ?: "\uFFFF", ignoreCase = true)
-        if (c != 0) c else a.title.compareTo(b.title, ignoreCase = true)
-    }
-    SortMode.ALBUM -> Comparator { a, b ->
-        val c = (a.album ?: "\uFFFF").compareTo(b.album ?: "\uFFFF", ignoreCase = true)
-        if (c != 0) c else a.title.compareTo(b.title, ignoreCase = true)
-    }
-    SortMode.RECENT -> Comparator { a, b -> b.id.compareTo(a.id) }
-    SortMode.DURATION -> Comparator { a, b -> b.durationMs.compareTo(a.durationMs) }
-}
-
 @Composable
 private fun CenterText(text: String) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text, style = MaterialTheme.typography.bodyLarge)
+    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -1063,5 +1334,3 @@ private fun AlphabetIndex(
         }
     }
 }
-
-
