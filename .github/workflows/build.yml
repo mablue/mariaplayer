@@ -72,8 +72,8 @@ jobs:
           KEY_PASS:      ${{ secrets.KEY_PASS }}
         run: ./gradlew :app:bundleRelease --no-daemon --build-cache --stacktrace
 
-      - name: Package + metadata
-        id: meta
+      - name: Stage release APKs & AAB
+        id: stage
         run: |
           set -euo pipefail
           MAJOR=$(grep '^major=' version.properties | cut -d= -f2 | tr -d '[:space:]')
@@ -94,28 +94,81 @@ jobs:
             cp "$f" "out/mariaplayer-${VER}-${SHA}-${abi}.apk"
           done
           if [ -z "$(ls out/*.apk 2>/dev/null || true)" ]; then
-            echo "::error::No split APKs found in app/build/outputs/apk/release/"
+            echo "::error::No release APKs found in app/build/outputs/apk/release/"
             ls -la app/build/outputs/apk/release/ || true
             exit 1
           fi
-          # Copy AAB (Android App Bundle — upload this single file to Play/Cafe Bazaar)
           AAB_SRC="app/build/outputs/bundle/release/app-release.aab"
-          if [ -f "$AAB_SRC" ]; then
-            cp "$AAB_SRC" "out/mariaplayer-${VER}-${SHA}.aab"
-            echo "AAB: $(stat -c%s "$AAB_SRC") bytes"
-          else
-            echo "::warning::AAB not found at $AAB_SRC"
+          if [ ! -f "$AAB_SRC" ]; then
+            echo "::error::Release AAB not found at $AAB_SRC"
+            exit 1
           fi
+          cp "$AAB_SRC" "out/mariaplayer-${VER}-${SHA}.aab"
+          echo "AAB: $(stat -c%s "$AAB_SRC") bytes"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Generate Cafe Bazaar .bin (bundle-signer v0.1.14)
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/keystore/mariaplayer.jks
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          KEY_ALIAS:     ${{ secrets.KEY_ALIAS }}
+          KEY_PASS:      ${{ secrets.KEY_PASS }}
+          VER:           ${{ steps.stage.outputs.ver }}
+          SHA:           ${{ steps.stage.outputs.sha }}
+        run: |
+          set -euo pipefail
+          SIGNER_JAR="$RUNNER_TEMP/bundlesigner-0.1.14.jar"
+          curl -fsSL -o "$SIGNER_JAR" \
+            "https://github.com/cafebazaar/bundle-signer/releases/download/v0.1.14/bundlesigner-0.1.14.jar"
+
+          BIN_TMP="$RUNNER_TEMP/bin_out"
+          rm -rf "$BIN_TMP"
+          mkdir -p "$BIN_TMP"
+
+          export KS_PASS="${KEYSTORE_PASS}"
+          export KP_PASS="${KEY_PASS:-$KEYSTORE_PASS}"
+          ALIAS="${KEY_ALIAS:-mariaplayer}"
+          AAB_FILE="out/mariaplayer-${VER}-${SHA}.aab"
+
+          java -jar "$SIGNER_JAR" genbin -v \
+            --bundle "$AAB_FILE" \
+            --bin "$BIN_TMP" \
+            --v2-signing-enabled true \
+            --v3-signing-enabled false \
+            --ks "$KEYSTORE_PATH" \
+            --ks-key-alias "$ALIAS" \
+            --ks-pass env:KS_PASS \
+            --key-pass env:KP_PASS
+
+          shopt -s nullglob
+          BIN_FILES=("$BIN_TMP"/*.bin)
+          if [ "${#BIN_FILES[@]}" -eq 0 ]; then
+            echo "::error::bundle-signer did not produce a .bin file in $BIN_TMP"
+            ls -la "$BIN_TMP" || true
+            exit 1
+          fi
+          cp "${BIN_FILES[0]}" "out/mariaplayer-${VER}-${SHA}.bin"
+          echo "BIN: $(stat -c%s "out/mariaplayer-${VER}-${SHA}.bin") bytes"
+
+      - name: Package + metadata
+        id: meta
+        run: |
+          set -euo pipefail
+          VER="${{ steps.stage.outputs.ver }}"
+          SHA="${{ steps.stage.outputs.sha }}"
+          TAG="${{ steps.stage.outputs.tag }}"
           ls -lh out/
-          SHA256=$( (sha256sum out/*.apk out/*.aab 2>/dev/null || sha256sum out/*.apk) | awk '{print $1}' | sha256sum | awk '{print $1}')
-          SIZE=$(du -cb out/*.apk out/*.aab 2>/dev/null | tail -1 | awk '{print $1}')
+          SHA256=$(sha256sum out/*.apk out/*.aab out/*.bin | awk '{print $1}' | sha256sum | awk '{print $1}')
+          SIZE=$(du -cb out/*.apk out/*.aab out/*.bin | tail -1 | awk '{print $1}')
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "ver=$VER" >> "$GITHUB_OUTPUT"
           echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
           echo "size=$SIZE" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
 
-      # NOTE: upload-artifact removed. APK is published to GitHub Releases
+      # NOTE: upload-artifact removed. Artifacts are published to GitHub Releases
       # (separate storage, no 500MB Actions quota) below.
 
       - name: Publish GitHub Release
@@ -126,6 +179,7 @@ jobs:
           files: |
             out/*.apk
             out/*.aab
+            out/*.bin
           body: |
             Automated build from commit ${{ github.sha }}.
             Version: ${{ steps.meta.outputs.ver }}
@@ -134,6 +188,9 @@ jobs:
               - arm64-v8a.apk       (most phones, 2016+)
               - armeabi-v7a.apk     (older ARM32)
               - x86.apk, x86_64.apk (emulators / Intel)
+            App Bundle & Cafe Bazaar:
+              - mariaplayer-${{ steps.meta.outputs.ver }}-${{ steps.meta.outputs.sha }}.aab
+              - mariaplayer-${{ steps.meta.outputs.ver }}-${{ steps.meta.outputs.sha }}.bin (signed via cafebazaar/bundle-signer v0.1.14)
             Cafe Bazaar versionCode order: universal < armeabi-v7a < arm64-v8a
             Total size: ${{ steps.meta.outputs.size }} bytes
             SHA-256 (concatenated): ${{ steps.meta.outputs.sha256 }}
