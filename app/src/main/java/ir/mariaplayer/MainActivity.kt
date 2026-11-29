@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Color as AndroidColor
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -15,6 +16,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -27,6 +29,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -143,8 +146,23 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
+            val isDark = isSystemInDarkTheme()
+            LaunchedEffect(isDark) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (isDark) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (isDark) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    },
+                )
+            }
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-            MariaPlayerTheme(dynamicAccent = uiState.accentColor) {
+            MariaPlayerTheme(darkTheme = isDark, dynamicAccent = uiState.accentColor) {
                 CompositionLocalProvider(
                     LocalStrings provides uiState.strings,
                     LocalLayoutDirection provides if (uiState.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
@@ -741,37 +759,61 @@ private fun LibraryScreen(
     Box(
         Modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .background(
                 Brush.verticalGradient(
                     listOf(
                         MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.background,
+                        Color.Transparent,
+                        Color.Transparent,
                     )
                 )
             ),
     ) {
         Scaffold(
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = {
                 if (selectionMode) {
                     TopAppBar(
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-                        title = { Text(s.selectedCount(selectedIds.size)) },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent,
+                            navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface,
+                            actionIconContentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        title = {
+                            Text(
+                                s.selectedCount(selectedIds.size),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
                         navigationIcon = {
                             IconButton(onClick = {
                                 selectionMode = false
                                 selectedIds = emptySet()
                             }) {
-                                Icon(painterResource(R.drawable.ic_close), s.cancelLabel)
+                                Icon(
+                                    painterResource(R.drawable.ic_close),
+                                    s.cancelLabel,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                )
                             }
                         },
                         actions = {
                             IconButton(onClick = { showBulkDeleteDialog = true }) {
-                                Icon(painterResource(R.drawable.ic_delete), s.deleteLabel)
+                                Icon(
+                                    painterResource(R.drawable.ic_delete),
+                                    s.deleteLabel,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                )
                             }
                             IconButton(onClick = { showBulkAddDialog = true }) {
-                                Icon(painterResource(R.drawable.ic_playlist), s.addToPlaylistTitle)
+                                Icon(
+                                    painterResource(R.drawable.ic_playlist),
+                                    s.addToPlaylistTitle,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                )
                             }
                             IconButton(onClick = {
                                 val selected = visible?.filter { it.id in selectedIds } ?: emptyList()
@@ -787,20 +829,33 @@ private fun LibraryScreen(
                                     selectedIds = emptySet()
                                 }
                             }) {
-                                Icon(painterResource(R.drawable.ic_share), "Share")
+                                Icon(
+                                    painterResource(R.drawable.ic_share),
+                                    "Share",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                )
                             }
                         },
                     )
                 } else {
                     TopAppBar(
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent,
+                            navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface,
+                            actionIconContentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
                         navigationIcon = {
                             if (searchActive) {
                                 IconButton(onClick = {
                                     searchActive = false
                                     onQueryChange("")
                                 }) {
-                                    Icon(painterResource(R.drawable.ic_close), s.closeSearchDesc)
+                                    Icon(
+                                        painterResource(R.drawable.ic_close),
+                                        s.closeSearchDesc,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                    )
                                 }
                             } else {
                                 IconButton(onClick = { showAbout = true }) {
@@ -816,7 +871,8 @@ private fun LibraryScreen(
                             if (searchActive) {
                                 Surface(
                                     shape = RoundedCornerShape(22.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
                                     border = BorderStroke(
                                         1.dp,
                                         MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
@@ -884,6 +940,7 @@ private fun LibraryScreen(
                                 Column {
                                     Text(
                                         s.appName,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
@@ -925,14 +982,24 @@ private fun LibraryScreen(
                                 // Smart Flow DJ Pill
                                 Box {
                                     val flowActive = uiState.playback.activeFlowMode != null
+                                    val flowBg = if (flowActive) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.82f)
+                                    }
+                                    val flowFg = if (flowActive) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
-                                        color = if (flowActive) MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)
-                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                        color = flowBg,
+                                        contentColor = flowFg,
                                         border = BorderStroke(
                                             1.dp,
                                             if (flowActive) MaterialTheme.colorScheme.secondary
-                                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                            else MaterialTheme.colorScheme.outlineVariant,
                                         ),
                                         onClick = { flowMenuOpen = true },
                                         modifier = Modifier.padding(end = 4.dp),
@@ -941,8 +1008,7 @@ private fun LibraryScreen(
                                             text = uiState.playback.activeFlowMode?.shortLabel(s) ?: s.flowChip,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = if (flowActive) MaterialTheme.colorScheme.secondary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = flowFg,
                                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                                         )
                                     }
@@ -979,12 +1045,22 @@ private fun LibraryScreen(
                                 }
 
                                 IconButton(onClick = { searchActive = !searchActive }, modifier = sz) {
-                                    Icon(painterResource(R.drawable.ic_search), s.searchDesc, modifier = isz)
+                                    Icon(
+                                        painterResource(R.drawable.ic_search),
+                                        s.searchDesc,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = isz,
+                                    )
                                 }
 
                                 Box {
                                     IconButton(onClick = { sortMenuOpen = true }, modifier = sz) {
-                                        Icon(painterResource(R.drawable.ic_sort), s.sortDesc, modifier = isz)
+                                        Icon(
+                                            painterResource(R.drawable.ic_sort),
+                                            s.sortDesc,
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = isz,
+                                        )
                                     }
                                     DropdownMenu(
                                         expanded = sortMenuOpen,
@@ -1009,7 +1085,7 @@ private fun LibraryScreen(
                                             contentDescription = s.folderFilterDesc,
                                             tint = if (uiState.folderFilter.isNotEmpty())
                                                 MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            else MaterialTheme.colorScheme.onSurface,
                                             modifier = isz,
                                         )
                                     }
@@ -1037,14 +1113,19 @@ private fun LibraryScreen(
                                         contentDescription = s.shuffleDesc,
                                         tint = if (uiState.playback.shuffleEnabled)
                                             MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        else MaterialTheme.colorScheme.onSurface,
                                         modifier = isz,
                                     )
                                 }
 
                                 Box {
                                     IconButton(onClick = { toolsMenuOpen = true }, modifier = sz) {
-                                        Icon(painterResource(R.drawable.ic_settings), s.toolsDesc, modifier = isz)
+                                        Icon(
+                                            painterResource(R.drawable.ic_settings),
+                                            s.toolsDesc,
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = isz,
+                                        )
                                     }
                                     DropdownMenu(
                                         expanded = toolsMenuOpen,

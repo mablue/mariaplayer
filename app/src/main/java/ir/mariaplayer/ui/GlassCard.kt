@@ -91,6 +91,7 @@ fun GlassCard(
     Surface(
         shape = MaterialTheme.shapes.large,
         color = resolvedColor,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(borderWidth, resolvedBorder),
         modifier = clickable,
     ) {
@@ -138,8 +139,8 @@ fun GlassTrackRow(
         onLongClick = onLongClick,
         containerColor = when {
             isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-            isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-            else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+            isActive -> MaterialTheme.colorScheme.primaryContainer
+            else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
         },
         borderColor = when {
             isSelected -> MaterialTheme.colorScheme.primary
@@ -209,7 +210,7 @@ fun GlassTrackRow(
                     ) {
                         Text(
                             title,
-                            color = if (isActive) MaterialTheme.colorScheme.primary
+                            color = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer
                             else MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
@@ -343,6 +344,7 @@ fun GlassTrackRow(
 private fun MicroBadge(text: String, tint: Color) {
     Surface(
         color = tint.copy(alpha = 0.14f),
+        contentColor = tint,
         shape = RoundedCornerShape(6.dp),
     ) {
         Text(

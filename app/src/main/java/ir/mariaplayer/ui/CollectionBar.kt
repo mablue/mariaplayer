@@ -70,6 +70,7 @@ fun CollectionBar(
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = bgColor,
+                contentColor = contentColor,
                 border = if (selected) null else BorderStroke(
                     1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                 ),
@@ -106,6 +107,7 @@ fun CollectionBar(
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                contentColor = MaterialTheme.colorScheme.secondary,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
                 onClick = onAdd,
                 modifier = Modifier.minimumInteractiveComponentSize(),

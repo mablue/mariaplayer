@@ -28,10 +28,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ir.mariaplayer.R
+import ir.mariaplayer.i18n.LocalStrings
 
 @Composable
 fun AboutDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val strings = LocalStrings.current
 
     fun openUrl(url: String) {
         try {
@@ -50,7 +52,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("\u0628\u0633\u062a\u0646") }
+            TextButton(onClick = onDismiss) { Text(strings.closeLabel) }
         },
         text = {
             Column(

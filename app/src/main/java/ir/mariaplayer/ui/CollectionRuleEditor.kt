@@ -226,7 +226,8 @@ fun CollectionRuleEditor(
                 if (usesAcousticRule && audioProfiles.isEmpty() && onRequestAnalyze != null) {
                     Spacer(Modifier.height(8.dp))
                     Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -236,6 +237,7 @@ fun CollectionRuleEditor(
                         ) {
                             Text(
                                 strings.notAnalyzedHint,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.weight(1f),
                             )

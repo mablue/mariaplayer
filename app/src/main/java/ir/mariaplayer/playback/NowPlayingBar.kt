@@ -100,7 +100,8 @@ fun NowPlayingBar(
     ) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
             tonalElevation = 6.dp,
             border = BorderStroke(
                 1.dp,
@@ -174,6 +175,7 @@ fun NowPlayingBar(
                     ) {
                         Text(
                             state.title,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleSmall,
@@ -266,6 +268,9 @@ fun NowPlayingBar(
                         Icon(
                             painter = painterResource(R.drawable.ic_skip_previous),
                             contentDescription = "Previous track",
+                            tint = MaterialTheme.colorScheme.onSurface.copy(
+                                alpha = if (state.hasPrev) 0.9f else 0.32f
+                            ),
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -277,9 +282,15 @@ fun NowPlayingBar(
                             Icon(
                                 painter = painterResource(R.drawable.ic_replay),
                                 contentDescription = "Rewind 15 seconds",
+                                tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(20.dp),
                             )
-                            Text("15", fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "15",
+                                fontSize = 7.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
                         }
                     }
 
@@ -326,9 +337,15 @@ fun NowPlayingBar(
                             Icon(
                                 painter = painterResource(R.drawable.ic_forward),
                                 contentDescription = "Forward 30 seconds",
+                                tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(20.dp),
                             )
-                            Text("30", fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "30",
+                                fontSize = 7.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
                         }
                     }
                     IconButton(
@@ -339,6 +356,9 @@ fun NowPlayingBar(
                         Icon(
                             painter = painterResource(R.drawable.ic_skip_next),
                             contentDescription = "Next track",
+                            tint = MaterialTheme.colorScheme.onSurface.copy(
+                                alpha = if (state.hasNext) 0.9f else 0.32f
+                            ),
                             modifier = Modifier.size(18.dp),
                         )
                     }

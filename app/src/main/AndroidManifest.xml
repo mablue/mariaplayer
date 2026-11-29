@@ -18,7 +18,7 @@
         android:label="Maria Player"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:theme="@style/Theme.MariaPlayer"
         android:allowBackup="false"
         android:supportsRtl="true">
         <activity
