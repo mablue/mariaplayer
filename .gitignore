@@ -6,6 +6,7 @@ local.properties
 mariaplayer-*.apk
 keystore/
 *.jks
+!/mariaplayer.jks
 *.keystore
 keystore.properties
 .bak/

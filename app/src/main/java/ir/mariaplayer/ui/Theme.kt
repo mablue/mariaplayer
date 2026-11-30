@@ -94,7 +94,7 @@ fun MariaPlayerTheme(
     val colorScheme = if (darkTheme) StandardDark else StandardLight
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = MikhakTypography,
+        typography = MariaTypography,
         shapes = MariaShapes,
     ) {
         CompositionLocalProvider(LocalContentColor provides colorScheme.onBackground) {
