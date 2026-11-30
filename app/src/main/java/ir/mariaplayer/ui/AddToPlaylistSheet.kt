@@ -54,7 +54,9 @@ fun AddToPlaylistSheet(
     val collections by produceState<List<Collection>>(initialValue = emptyList()) {
         CollectionRepository.observe(context).collectLatest { value = it }
     }
-    val targets = collections.filter { it.rule is CollectionRule.Manual }
+    val targets = collections.filter {
+        it.id != CollectionRepository.ALL_ID && it.id != CollectionRepository.TRASH_ID
+    }
 
     var newNameDialog by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
@@ -81,14 +83,23 @@ fun AddToPlaylistSheet(
                     ListItem(
                         headlineContent = { Text(c.label) },
                         supportingContent = {
-                            val n = (c.rule as? CollectionRule.Manual)?.trackIds?.size ?: 0
-                            Text(strings.tracksUnit(n))
+                            val sub = when (val r = c.rule) {
+                                is CollectionRule.Manual -> strings.tracksUnit(r.trackIds.size)
+                                else -> strings.smartPlaylistTag
+                            }
+                            Text(sub)
                         },
                         modifier = Modifier.clickable {
                             scope.launch {
-                                var added = 0; var dup = 0
+                                var added = 0
+                                var dup = 0
                                 for (t in tracks) {
-                                    if (CollectionRepository.addTrack(context, c.id, t.id)) added++ else dup++
+                                    val alreadyIn = c.matchesWithOverrides(t)
+                                    if (!alreadyIn && CollectionRepository.addTrack(context, c.id, t.id)) {
+                                        added++
+                                    } else {
+                                        dup++
+                                    }
                                 }
                                 val msg = when {
                                     added == 0 -> strings.alreadyInPlaylist(c.label)

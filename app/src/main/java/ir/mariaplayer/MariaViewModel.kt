@@ -2,24 +2,19 @@ package ir.mariaplayer
 
 import android.app.Application
 import android.graphics.Bitmap
-import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.session.MediaController
 import ir.mariaplayer.art.AlbumArtCache
-import ir.mariaplayer.audio.AnalysisProgress
-import ir.mariaplayer.audio.AudioProfile
-import ir.mariaplayer.audio.AudioProfileStore
-import ir.mariaplayer.audio.FitVibe
-import ir.mariaplayer.audio.FlowMode
-import ir.mariaplayer.audio.FlowQueueBuilder
 import ir.mariaplayer.data.BookmarkStore
 import ir.mariaplayer.data.Collection
 import ir.mariaplayer.data.CollectionRepository
 import ir.mariaplayer.data.CollectionRule
 import ir.mariaplayer.data.LibraryPrefs
 import ir.mariaplayer.data.LibraryScanner
+import ir.mariaplayer.data.ListDisplayPrefs
 import ir.mariaplayer.data.PlaybackPrefs
+import ir.mariaplayer.data.QueryNormalizer
 import ir.mariaplayer.data.SortMode
 import ir.mariaplayer.data.Track
 import ir.mariaplayer.data.TrackBookmark
@@ -27,19 +22,39 @@ import ir.mariaplayer.i18n.AppLanguage
 import ir.mariaplayer.i18n.AppStrings
 import ir.mariaplayer.i18n.EnglishStrings
 import ir.mariaplayer.i18n.stringsFor
+import ir.mariaplayer.lyrics.LyricsCache
+import ir.mariaplayer.lyrics.LyricsFetcher
+import ir.mariaplayer.lyrics.LyricsProbeCache
 import ir.mariaplayer.playback.PlaybackRepository
-import ir.mariaplayer.playback.PlaybackSnapshot
-import ir.mariaplayer.ui.ArtColorExtractor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+
+data class FolderInfo(
+    val name: String,
+    val trackCount: Int,
+    val totalDurationMs: Long,
+)
+
+data class PlaybackLite(
+    val trackId: Long? = null,
+    val isPlaying: Boolean = false,
+    val shuffleEnabled: Boolean = false,
+)
+
+data class LyricsAlert(
+    val trackId: Long,
+    val title: String,
+)
 
 data class MariaUiState(
     val hasAudioPermission: Boolean = false,
@@ -51,44 +66,72 @@ data class MariaUiState(
     val blacklistedIds: Set<Long> = emptySet(),
     val favorites: Set<Long> = emptySet(),
     val savedPositions: Map<Long, Long> = emptyMap(),
-    val audioProfiles: Map<Long, AudioProfile> = emptyMap(),
-    val analysisProgress: AnalysisProgress = AnalysisProgress(),
     val bookmarks: Map<Long, List<TrackBookmark>> = emptyMap(),
     val sortMode: SortMode = SortMode.TITLE,
+    val sortAscending: Boolean = true,
     val query: String = "",
     val folderFilter: String = "",
+    val folderViewEnabled: Boolean = false,
+    val openFolderName: String? = null,
+    val folderItems: List<FolderInfo> = emptyList(),
     val folders: List<String> = emptyList(),
+    val listDisplayPrefs: ListDisplayPrefs = ListDisplayPrefs(),
     val visibleTracks: List<Track>? = null,
     val collectionCounts: Map<String, Int> = emptyMap(),
-    val playback: PlaybackSnapshot = PlaybackSnapshot(),
+    val playback: PlaybackLite = PlaybackLite(),
     val activeTrack: Track? = null,
-    val activeProfile: AudioProfile? = null,
     val activeArt: Bitmap? = null,
-    val accentColor: Color? = null,
+    val lyricsAlert: LyricsAlert? = null,
     val language: AppLanguage = AppLanguage.AUTO,
     val strings: AppStrings = EnglishStrings,
     val isRtl: Boolean = false,
-    val skipIntroEnabled: Boolean = false,
-    val shakeToSkipEnabled: Boolean = false,
 )
 
 private data class FilterParams(
     val selectedCollectionId: String,
     val sortMode: SortMode,
+    val sortAscending: Boolean,
     val query: String,
     val folderFilter: String,
+    val folderViewEnabled: Boolean,
+    val openFolderName: String?,
 )
 
 private data class SettingsData(
     val language: AppLanguage = AppLanguage.AUTO,
-    val skipIntro: Boolean = false,
-    val shakeToSkip: Boolean = false,
+    val displayPrefs: ListDisplayPrefs = ListDisplayPrefs(),
 )
 
-private data class ArtAccentState(
-    val trackId: Long? = null,
-    val bitmap: Bitmap? = null,
-    val accentColor: Color? = null,
+private data class LibraryData(
+    val tracks: List<Track>?,
+    val collections: List<Collection>,
+    val trashedIds: Set<Long>,
+    val blacklistedIds: Set<Long>,
+)
+
+private data class ComputedLibrary(
+    val hasPermission: Boolean,
+    val lib: LibraryData,
+    val selectedCollectionId: String,
+    val favorites: Set<Long>,
+    val sortMode: SortMode,
+    val sortAscending: Boolean,
+    val query: String,
+    val folderFilter: String,
+    val folderViewEnabled: Boolean,
+    val openFolderName: String?,
+    val folderItems: List<FolderInfo>,
+    val folders: List<String>,
+    val visibleTracks: List<Track>?,
+    val collectionCounts: Map<String, Int>,
+)
+
+private data class AuxData(
+    val positions: Map<Long, Long>,
+    val bookmarks: Map<Long, List<TrackBookmark>>,
+    val playback: PlaybackLite,
+    val activeArt: Pair<Long, Bitmap?>?,
+    val lyricsAlert: LyricsAlert?,
 )
 
 class MariaViewModel(app: Application) : AndroidViewModel(app) {
@@ -102,24 +145,41 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     private val selectedCollectionIdFlow = MutableStateFlow(CollectionRepository.ALL_ID)
     private val queryFlow = MutableStateFlow("")
     private val folderFilterFlow = MutableStateFlow("")
-    private val artAccentFlow = MutableStateFlow(ArtAccentState())
+    private val openFolderNameFlow = MutableStateFlow<String?>(null)
+    private val activeArtFlow = MutableStateFlow<Pair<Long, Bitmap?>?>(null)
+    private val lyricsAlertFlow = MutableStateFlow<LyricsAlert?>(null)
+
     private var initialQueueSeeded = false
+    private val probedLyricsTrackIds = HashSet<Long>()
+    private var lyricsProbeJob: Job? = null
+    private var lyricsAlertTimerJob: Job? = null
 
     private val filterFlow = combine(
         selectedCollectionIdFlow,
         LibraryPrefs.observeSort(app.applicationContext),
+        LibraryPrefs.observeSortAscending(app.applicationContext),
         queryFlow,
         folderFilterFlow,
-    ) { collId, sort, q, folder ->
-        FilterParams(collId, sort, q, folder)
+        LibraryPrefs.observeFolderView(app.applicationContext),
+        openFolderNameFlow,
+    ) { arr ->
+        @Suppress("UNCHECKED_CAST")
+        FilterParams(
+            selectedCollectionId = arr[0] as String,
+            sortMode = arr[1] as SortMode,
+            sortAscending = arr[2] as Boolean,
+            query = arr[3] as String,
+            folderFilter = arr[4] as String,
+            folderViewEnabled = arr[5] as Boolean,
+            openFolderName = arr[6] as String?,
+        )
     }
 
     private val settingsFlow = combine(
         LibraryPrefs.observeLanguage(app.applicationContext),
-        LibraryPrefs.observeSkipIntro(app.applicationContext),
-        LibraryPrefs.observeShakeToSkip(app.applicationContext),
-    ) { lang, skipIntro, shake ->
-        SettingsData(lang, skipIntro, shake)
+        LibraryPrefs.observeListDisplayPrefs(app.applicationContext),
+    ) { lang, displayPrefs ->
+        SettingsData(lang, displayPrefs)
     }
 
     private val libraryDataFlow = combine(
@@ -127,33 +187,19 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         CollectionRepository.observe(app.applicationContext),
         CollectionRepository.observeTrashIds(app.applicationContext),
         CollectionRepository.observeBlacklistedIds(app.applicationContext),
-        AudioProfileStore.profiles,
-    ) { tracks, collections, trash, blacklist, profiles ->
-        LibraryData(tracks, collections, trash, blacklist, profiles)
+    ) { tracks, collections, trash, blacklist ->
+        LibraryData(tracks, collections, trash, blacklist)
     }
 
-    private val auxiliaryFlow = combine(
-        PlaybackPrefs.observePositions(app.applicationContext),
-        AudioProfileStore.progress,
-        BookmarkStore.observeAll(app.applicationContext),
-        playbackRepository.state,
-        artAccentFlow,
-    ) { positions, progress, bookmarks, playback, artAccent ->
-        AuxData(positions, progress, bookmarks, playback, artAccent)
-    }
-
-    val uiState: StateFlow<MariaUiState> = combine(
+    private val computedLibraryFlow = combine(
         hasPermissionFlow,
         libraryDataFlow,
         filterFlow,
-        auxiliaryFlow,
-        settingsFlow,
-    ) { hasPerm, lib, filter, aux, settings ->
+    ) { hasPerm, lib, filter ->
         val tracks = lib.tracks
         val collections = lib.collections
         val trashed = lib.trashedIds
         val blacklisted = lib.blacklistedIds
-        val profiles = lib.profiles
 
         val selectedColl = collections.firstOrNull { it.id == filter.selectedCollectionId }
             ?: collections.firstOrNull()
@@ -162,33 +208,56 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             ?.rule as? CollectionRule.Manual)?.trackIds?.toSet() ?: emptySet()
 
         val excludedIds = if (tracks != null) {
-            CollectionRepository.computeExcludedIds(tracks, collections, trashed, blacklisted, profiles)
+            CollectionRepository.computeExcludedIds(tracks, collections, trashed, blacklisted)
         } else emptySet()
 
-        val visible = if (tracks == null) null else {
+        val activeFolderFilter = if (filter.folderViewEnabled) {
+            filter.openFolderName.orEmpty()
+        } else {
+            filter.folderFilter
+        }
+
+        val inCollection = if (tracks == null) null else {
             val ownExcluded = if (selectedColl?.excludeFromOthers == true) {
                 val ownIds = CollectionRepository.resolveTracks(
-                    tracks, selectedColl, trashed, blacklisted, emptySet(), profiles
-                ).map { it.id }.toSet()
+                    tracks, selectedColl, trashed, blacklisted, emptySet()
+                ).mapTo(HashSet()) { it.id }
                 excludedIds - ownIds
             } else excludedIds
 
-            val inColl = selectedColl?.let {
-                CollectionRepository.resolveTracks(tracks, it, trashed, blacklisted, ownExcluded, profiles)
+            selectedColl?.let {
+                CollectionRepository.resolveTracks(tracks, it, trashed, blacklisted, ownExcluded)
             } ?: tracks.filter {
                 it.id !in trashed && it.id !in blacklisted && it.id !in ownExcluded
             }
+        }
 
-            val q = filter.query.trim().lowercase()
-            inColl.asSequence()
+        val q = filter.query.trim().lowercase()
+
+        val folderItems = if (inCollection == null) emptyList() else {
+            inCollection.asSequence()
                 .filter { t ->
-                    (filter.folderFilter.isEmpty() || t.folder == filter.folderFilter) &&
-                        (q.isEmpty() ||
-                            t.title.lowercase().contains(q) ||
-                            t.artist?.lowercase()?.contains(q) == true ||
-                            t.album?.lowercase()?.contains(q) == true)
+                    t.folder.isNotEmpty() && (q.isEmpty() || matchesSearch(t, q))
                 }
-                .sortedWith(comparatorFor(filter.sortMode, profiles))
+                .groupBy { it.folder }
+                .map { (name, list) ->
+                    FolderInfo(
+                        name = name,
+                        trackCount = list.size,
+                        totalDurationMs = list.sumOf { it.durationMs.coerceAtLeast(0L) },
+                    )
+                }
+                .sortedWith { a, b -> a.name.compareTo(b.name, ignoreCase = true) }
+        }
+
+        val visible = inCollection?.let { pool ->
+            val cmp = comparatorFor(filter.sortMode, filter.sortAscending)
+            pool.asSequence()
+                .filter { t ->
+                    (activeFolderFilter.isEmpty() || t.folder == activeFolderFilter) &&
+                        (q.isEmpty() || matchesSearch(t, q))
+                }
+                .sortedWith(cmp)
                 .toList()
         }
 
@@ -196,53 +265,95 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             collections.associate { c ->
                 val ownExcl = if (c.excludeFromOthers) {
                     val ownIds = CollectionRepository.resolveTracks(
-                        tracks, c, trashed, blacklisted, emptySet(), profiles
-                    ).map { it.id }.toSet()
+                        tracks, c, trashed, blacklisted, emptySet()
+                    ).mapTo(HashSet()) { it.id }
                     excludedIds - ownIds
                 } else excludedIds
                 c.id to CollectionRepository.resolveTracks(
-                    tracks, c, trashed, blacklisted, ownExcl, profiles
+                    tracks, c, trashed, blacklisted, ownExcl
                 ).size
             }
         }
 
-        val folders = tracks?.map { it.folder }?.filter { it.isNotEmpty() }?.distinct()?.sorted()
+        val folders = tracks?.asSequence()
+            ?.map { it.folder }
+            ?.filter { it.isNotEmpty() }
+            ?.distinct()
+            ?.sortedWith { a, b -> a.compareTo(b, ignoreCase = true) }
+            ?.toList()
             ?: emptyList()
 
-        val activeId = aux.playback.trackId
-        val activeTrack = activeId?.let { id -> tracks?.firstOrNull { it.id == id } }
-        val activeProfile = activeId?.let { profiles[it] }
-        val resolvedLang = AppLanguage.resolve(settings.language)
-
-        MariaUiState(
-            hasAudioPermission = hasPerm,
-            tracks = tracks,
-            scanning = hasPerm && tracks == null,
-            collections = collections,
+        ComputedLibrary(
+            hasPermission = hasPerm,
+            lib = lib,
             selectedCollectionId = selectedColl?.id ?: CollectionRepository.ALL_ID,
-            trashedIds = trashed,
-            blacklistedIds = blacklisted,
             favorites = favorites,
-            savedPositions = aux.positions,
-            audioProfiles = profiles,
-            analysisProgress = aux.progress,
-            bookmarks = aux.bookmarks,
             sortMode = filter.sortMode,
+            sortAscending = filter.sortAscending,
             query = filter.query,
             folderFilter = filter.folderFilter,
+            folderViewEnabled = filter.folderViewEnabled,
+            openFolderName = filter.openFolderName,
+            folderItems = folderItems,
             folders = folders,
             visibleTracks = visible,
             collectionCounts = counts,
+        )
+    }.flowOn(Dispatchers.Default)
+
+    private val playbackLiteFlow = playbackRepository.state
+        .map { PlaybackLite(it.trackId, it.isPlaying, it.shuffleEnabled) }
+        .distinctUntilChanged()
+
+    private val auxFlow = combine(
+        PlaybackPrefs.observePositions(app.applicationContext),
+        BookmarkStore.observeAll(app.applicationContext),
+        playbackLiteFlow,
+        activeArtFlow,
+        lyricsAlertFlow,
+    ) { positions, bookmarks, playback, activeArt, lyricsAlert ->
+        AuxData(positions, bookmarks, playback, activeArt, lyricsAlert)
+    }
+
+    val uiState: StateFlow<MariaUiState> = combine(
+        computedLibraryFlow,
+        auxFlow,
+        settingsFlow,
+    ) { comp, aux, settings ->
+        val tracks = comp.lib.tracks
+        val activeId = aux.playback.trackId
+        val activeTrack = activeId?.let { id -> tracks?.firstOrNull { it.id == id } }
+        val resolvedLang = AppLanguage.resolve(settings.language)
+
+        MariaUiState(
+            hasAudioPermission = comp.hasPermission,
+            tracks = tracks,
+            scanning = comp.hasPermission && tracks == null,
+            collections = comp.lib.collections,
+            selectedCollectionId = comp.selectedCollectionId,
+            trashedIds = comp.lib.trashedIds,
+            blacklistedIds = comp.lib.blacklistedIds,
+            favorites = comp.favorites,
+            savedPositions = aux.positions,
+            bookmarks = aux.bookmarks,
+            sortMode = comp.sortMode,
+            sortAscending = comp.sortAscending,
+            query = comp.query,
+            folderFilter = comp.folderFilter,
+            folderViewEnabled = comp.folderViewEnabled,
+            openFolderName = comp.openFolderName,
+            folderItems = comp.folderItems,
+            folders = comp.folders,
+            listDisplayPrefs = settings.displayPrefs,
+            visibleTracks = comp.visibleTracks,
+            collectionCounts = comp.collectionCounts,
             playback = aux.playback,
             activeTrack = activeTrack,
-            activeProfile = activeProfile,
-            activeArt = if (aux.artAccent.trackId == activeId) aux.artAccent.bitmap else null,
-            accentColor = if (aux.artAccent.trackId == activeId) aux.artAccent.accentColor else null,
+            activeArt = if (aux.activeArt?.first == activeId) aux.activeArt?.second else null,
+            lyricsAlert = aux.lyricsAlert?.takeIf { it.trackId == activeId },
             language = settings.language,
             strings = stringsFor(settings.language),
             isRtl = resolvedLang.isRtl,
-            skipIntroEnabled = settings.skipIntro,
-            shakeToSkipEnabled = settings.shakeToSkip,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -263,43 +374,82 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             CollectionRepository.ensureSystemDefaults(ctx)
             CollectionRepository.migrateDefaultLabelsToEmoji(ctx)
         }
-        viewModelScope.launch {
-            AudioProfileStore.ensureLoaded(ctx)
-        }
-        // Keep PlaybackRepository's intro-skipper synchronized with SSOT
-        viewModelScope.launch {
-            combine(
-                LibraryPrefs.observeSkipIntro(ctx),
-                AudioProfileStore.profiles,
-            ) { enabled, profiles -> enabled to profiles }.collect { (enabled, profiles) ->
-                playbackRepository.configureIntroSkip(enabled, profiles)
-            }
-        }
         if (hasPermissionFlow.value) {
             scanLibrary()
         }
-        // SSOT active track art & dominant color extraction
+        // Load cover art & trigger quiet background lyrics check on track change
         viewModelScope.launch {
-            playbackRepository.state
-                .map { it.trackId }
-                .distinctUntilChanged()
-                .collect { tid ->
+            combine(
+                playbackLiteFlow.map { it.trackId }.distinctUntilChanged(),
+                rawTracksFlow,
+            ) { tid, tracks -> tid to tracks }
+                .collect { (tid, tracks) ->
                     if (tid == null) {
-                        artAccentFlow.value = ArtAccentState()
+                        activeArtFlow.value = null
+                        lyricsAlertFlow.value = null
+                        lyricsProbeJob?.cancel()
                         return@collect
                     }
-                    val track = rawTracksFlow.value?.firstOrNull { it.id == tid }
-                    val uri = track?.contentUri ?: return@collect
-                    val bmp = AlbumArtCache.get(ctx, tid, uri)
-                    val accent = withContext(Dispatchers.Default) {
-                        ArtColorExtractor.extractAccent(bmp)
+                    val track = tracks?.firstOrNull { it.id == tid } ?: return@collect
+                    if (activeArtFlow.value?.first != tid) {
+                        val bmp = AlbumArtCache.get(ctx, tid, track.contentUri)
+                        activeArtFlow.value = tid to bmp
                     }
-                    artAccentFlow.value = ArtAccentState(tid, bmp, accent)
-                    if (AudioProfileStore.profiles.value[tid] == null) {
-                        AudioProfileStore.analyzeSingleIfNeeded(ctx, track)
-                    }
+                    maybeProbeLyricsQuietly(track)
                 }
         }
+    }
+
+    private fun maybeProbeLyricsQuietly(track: Track) {
+        val tid = track.id
+        if (tid in probedLyricsTrackIds) return
+        probedLyricsTrackIds += tid
+        lyricsProbeJob?.cancel()
+        lyricsAlertTimerJob?.cancel()
+        lyricsAlertFlow.value = null
+
+        val ctx = getApplication<Application>().applicationContext
+        lyricsProbeJob = viewModelScope.launch {
+            delay(1_100L)
+            if (playbackRepository.state.value.trackId != tid) return@launch
+            val cached = LyricsCache.read(ctx, tid)
+            if (cached.hasLyrics) return@launch
+            val existingProbe = LyricsProbeCache.get(tid)
+            if (existingProbe != null && existingProbe.isNotEmpty()) {
+                showAutoLyricsPill(tid, track.title)
+                return@launch
+            }
+            val norm = QueryNormalizer.normalize(track.title, track.artist.orEmpty(), track.filename)
+            if (norm.title.isBlank()) return@launch
+            val results = runCatching {
+                LyricsFetcher(
+                    lrclibTimeoutMs = 3500,
+                    geniusTimeoutMs = 4000,
+                    ovhTimeoutMs = 2500,
+                    totalBudgetMs = 5500L,
+                ).fetchAll(norm.title, norm.artist, (track.durationMs / 1000L).toInt())
+            }.getOrNull().orEmpty()
+            if (results.isNotEmpty() && playbackRepository.state.value.trackId == tid) {
+                LyricsProbeCache.put(tid, results)
+                showAutoLyricsPill(tid, track.title)
+            }
+        }
+    }
+
+    private fun showAutoLyricsPill(trackId: Long, title: String) {
+        lyricsAlertFlow.value = LyricsAlert(trackId, title)
+        lyricsAlertTimerJob?.cancel()
+        lyricsAlertTimerJob = viewModelScope.launch {
+            delay(6_500L)
+            if (lyricsAlertFlow.value?.trackId == trackId) {
+                lyricsAlertFlow.value = null
+            }
+        }
+    }
+
+    fun dismissLyricsAlert() {
+        lyricsAlertTimerJob?.cancel()
+        lyricsAlertFlow.value = null
     }
 
     fun onPermissionGranted() {
@@ -312,13 +462,11 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val scanned = LibraryScanner.scan(ctx)
             rawTracksFlow.value = scanned
-            AudioProfileStore.startBackgroundAnalysis(ctx, scanned)
             val activeId = playbackRepository.state.value.trackId
-            if (activeId != null && artAccentFlow.value.trackId != activeId) {
+            if (activeId != null && activeArtFlow.value?.first != activeId) {
                 scanned.firstOrNull { it.id == activeId }?.let { t ->
                     val bmp = AlbumArtCache.get(ctx, activeId, t.contentUri)
-                    val accent = withContext(Dispatchers.Default) { ArtColorExtractor.extractAccent(bmp) }
-                    artAccentFlow.value = ArtAccentState(activeId, bmp, accent)
+                    activeArtFlow.value = activeId to bmp
                 }
             }
         }
@@ -375,53 +523,61 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun selectCollection(id: String) { selectedCollectionIdFlow.value = id }
+    fun selectCollection(id: String) {
+        selectedCollectionIdFlow.value = id
+        openFolderNameFlow.value = null
+    }
+
     fun setQuery(q: String) { queryFlow.value = q }
     fun setFolderFilter(folder: String) { folderFilterFlow.value = folder }
 
+    fun setFolderView(enabled: Boolean) {
+        if (!enabled) openFolderNameFlow.value = null
+        viewModelScope.launch { LibraryPrefs.saveFolderView(getApplication(), enabled) }
+    }
+
+    fun openFolder(folderName: String?) {
+        openFolderNameFlow.value = folderName
+    }
+
+    fun playAllVisible() {
+        val list = uiState.value.visibleTracks ?: return
+        if (list.isNotEmpty()) playbackRepository.playQueueImmediately(list, startIndex = 0)
+    }
+
     fun setSortMode(mode: SortMode) {
-        viewModelScope.launch { LibraryPrefs.saveSort(getApplication(), mode) }
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val curMode = uiState.value.sortMode
+            if (curMode == mode) {
+                LibraryPrefs.saveSortAscending(ctx, !uiState.value.sortAscending)
+            } else {
+                LibraryPrefs.saveSort(ctx, mode)
+                val defaultAsc = mode != SortMode.RECENT
+                LibraryPrefs.saveSortAscending(ctx, defaultAsc)
+            }
+        }
+    }
+
+    fun toggleSortDirection() {
+        viewModelScope.launch {
+            LibraryPrefs.saveSortAscending(getApplication(), !uiState.value.sortAscending)
+        }
+    }
+
+    fun setListDisplayPrefs(prefs: ListDisplayPrefs) {
+        viewModelScope.launch {
+            LibraryPrefs.saveListDisplayPrefs(getApplication(), prefs)
+        }
     }
 
     fun setLanguage(lang: AppLanguage) {
         viewModelScope.launch { LibraryPrefs.saveLanguage(getApplication(), lang) }
     }
 
-    fun setSkipIntro(enabled: Boolean) {
-        viewModelScope.launch { LibraryPrefs.saveSkipIntro(getApplication(), enabled) }
-    }
-
-    fun setShakeToSkip(enabled: Boolean) {
-        viewModelScope.launch { LibraryPrefs.saveShakeToSkip(getApplication(), enabled) }
-    }
-
     fun onTrackClick(track: Track) {
         val list = uiState.value.visibleTracks ?: return
         playbackRepository.playOrToggleTrack(list, track)
-    }
-
-    fun onPreviewHook(track: Track) {
-        val list = uiState.value.visibleTracks ?: return
-        val profile = uiState.value.audioProfiles[track.id]
-        playbackRepository.previewHook(track, profile, list)
-    }
-
-    fun applySmartFlow(mode: FlowMode) {
-        val pool = if (mode == FlowMode.SIMILAR_VIBE) {
-            uiState.value.tracks ?: uiState.value.visibleTracks ?: return
-        } else {
-            uiState.value.visibleTracks ?: return
-        }
-        playbackRepository.applySmartFlow(pool, uiState.value.audioProfiles, mode)
-    }
-
-    fun launchFitToTimeMix(minutes: Int, vibe: FitVibe): Pair<Int, Int> {
-        val pool = uiState.value.visibleTracks ?: uiState.value.tracks ?: return 0 to 0
-        val picked = FlowQueueBuilder.buildFitToTime(pool, uiState.value.audioProfiles, minutes, vibe)
-        if (picked.isEmpty()) return 0 to 0
-        playbackRepository.playQueueImmediately(picked, startIndex = 0, flowMode = FlowMode.SMOOTH_FLOW)
-        val totalMins = (picked.sumOf { it.durationMs } / 60_000L).toInt().coerceAtLeast(1)
-        return picked.size to totalMins
     }
 
     fun toggleShuffle() {
@@ -468,6 +624,24 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun reorderCollections(orderedIds: List<String>) {
+        viewModelScope.launch {
+            CollectionRepository.reorderCollections(getApplication(), orderedIds)
+        }
+    }
+
+    fun removeTracksFromCollection(collectionId: String, trackIds: Set<Long>) {
+        viewModelScope.launch {
+            CollectionRepository.removeTracks(getApplication(), collectionId, trackIds)
+        }
+    }
+
+    fun clearCollectionOverrides(collectionId: String) {
+        viewModelScope.launch {
+            CollectionRepository.clearOverrides(getApplication(), collectionId)
+        }
+    }
+
     fun deleteCollection(id: String) {
         viewModelScope.launch {
             CollectionRepository.delete(getApplication(), id)
@@ -475,11 +649,6 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
                 selectedCollectionIdFlow.value = CollectionRepository.ALL_ID
             }
         }
-    }
-
-    fun startAudioAnalysis(forceRescan: Boolean = false) {
-        val list = rawTracksFlow.value ?: return
-        AudioProfileStore.startBackgroundAnalysis(getApplication(), list, forceRescan)
     }
 
     fun addBookmark(trackId: Long, positionMs: Long, label: String) {
@@ -498,47 +667,50 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         playbackRepository.dispose()
         super.onCleared()
     }
-
-    private data class LibraryData(
-        val tracks: List<Track>?,
-        val collections: List<Collection>,
-        val trashedIds: Set<Long>,
-        val blacklistedIds: Set<Long>,
-        val profiles: Map<Long, AudioProfile>,
-    )
-
-    private data class AuxData(
-        val positions: Map<Long, Long>,
-        val progress: AnalysisProgress,
-        val bookmarks: Map<Long, List<TrackBookmark>>,
-        val playback: PlaybackSnapshot,
-        val artAccent: ArtAccentState,
-    )
 }
 
-private fun comparatorFor(mode: SortMode, profiles: Map<Long, AudioProfile>): Comparator<Track> =
-    when (mode) {
-        SortMode.TITLE -> Comparator { a, b -> a.title.compareTo(b.title, ignoreCase = true) }
-        SortMode.ARTIST -> Comparator { a, b ->
-            val c = (a.artist ?: "\uFFFF").compareTo(b.artist ?: "\uFFFF", ignoreCase = true)
-            if (c != 0) c else a.title.compareTo(b.title, ignoreCase = true)
-        }
-        SortMode.ALBUM -> Comparator { a, b ->
-            val c = (a.album ?: "\uFFFF").compareTo(b.album ?: "\uFFFF", ignoreCase = true)
-            if (c != 0) c else a.title.compareTo(b.title, ignoreCase = true)
-        }
-        SortMode.RECENT -> Comparator { a, b -> b.id.compareTo(a.id) }
-        SortMode.DURATION -> Comparator { a, b -> b.durationMs.compareTo(a.durationMs) }
-        SortMode.BPM -> Comparator { a, b ->
-            val ba = profiles[a.id]?.bpm ?: Int.MAX_VALUE
-            val bb = profiles[b.id]?.bpm ?: Int.MAX_VALUE
-            val cmp = ba.compareTo(bb)
-            if (cmp != 0) cmp else a.title.compareTo(b.title, ignoreCase = true)
-        }
-        SortMode.ENERGY -> Comparator { a, b ->
-            val ea = profiles[a.id]?.energy ?: -1
-            val eb = profiles[b.id]?.energy ?: -1
-            val cmp = eb.compareTo(ea)
-            if (cmp != 0) cmp else a.title.compareTo(b.title, ignoreCase = true)
+private fun matchesSearch(t: Track, q: String): Boolean =
+    t.title.lowercase().contains(q) ||
+        t.artist?.lowercase()?.contains(q) == true ||
+        t.album?.lowercase()?.contains(q) == true ||
+        t.filename.lowercase().contains(q) ||
+        t.folder.lowercase().contains(q)
+
+fun comparatorFor(mode: SortMode, ascending: Boolean): Comparator<Track> {
+    val base = Comparator<Track> { a, b ->
+        when (mode) {
+            SortMode.TITLE -> a.title.compareTo(b.title, ignoreCase = true)
+            SortMode.ARTIST -> {
+                val c = (a.artist ?: "\uFFFF").compareTo(b.artist ?: "\uFFFF", ignoreCase = true)
+                if (c != 0) c else a.title.compareTo(b.title, ignoreCase = true)
+            }
+            SortMode.ALBUM -> {
+                val c = (a.album ?: "\uFFFF").compareTo(b.album ?: "\uFFFF", ignoreCase = true)
+                if (c != 0) c else a.title.compareTo(b.title, ignoreCase = true)
+            }
+            SortMode.FILENAME -> {
+                val fa = a.filename.ifBlank { a.title }
+                val fb = b.filename.ifBlank { b.title }
+                val c = fa.compareTo(fb, ignoreCase = true)
+                if (c != 0) c else a.title.compareTo(b.title, ignoreCase = true)
+            }
+            SortMode.FOLDER -> {
+                val c = a.folder.compareTo(b.folder, ignoreCase = true)
+                if (c != 0) c else a.title.compareTo(b.title, ignoreCase = true)
+            }
+            SortMode.RECENT -> {
+                val c = a.dateAddedSec.compareTo(b.dateAddedSec)
+                if (c != 0) c else a.id.compareTo(b.id)
+            }
+            SortMode.DURATION -> {
+                val c = a.durationMs.compareTo(b.durationMs)
+                if (c != 0) c else a.title.compareTo(b.title, ignoreCase = true)
+            }
+            SortMode.SIZE -> {
+                val c = a.sizeBytes.compareTo(b.sizeBytes)
+                if (c != 0) c else a.title.compareTo(b.title, ignoreCase = true)
+            }
         }
     }
+    return if (ascending) base else base.reversed()
+}

@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.session.MediaController
 import ir.mariaplayer.R
 import ir.mariaplayer.art.AlbumArtCache
-import ir.mariaplayer.audio.AudioProfile
 import java.util.Locale
 
 @Composable
@@ -65,7 +64,6 @@ fun NowPlayingBar(
     controller: MediaController?,
     onLyricsClick: () -> Unit = {},
     onExpand: (() -> Unit)? = null,
-    activeProfile: AudioProfile? = null,
     activeArt: Bitmap? = null,
 ) {
     if (controller == null) return
@@ -135,7 +133,6 @@ fun NowPlayingBar(
                         )
                     ),
             ) {
-                // Row 1: Album art + Title/Artist + BPM pill + Lyrics + Play/Pause + Expand
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -181,28 +178,14 @@ fun NowPlayingBar(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            if (state.artist.isNotEmpty()) {
-                                Text(
-                                    state.artist,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                            }
-                            if (activeProfile != null && activeProfile.bpm > 0) {
-                                Text(
-                                    "${activeProfile.bpm} BPM",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                )
-                            }
+                        if (state.artist.isNotEmpty()) {
+                            Text(
+                                state.artist,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
 

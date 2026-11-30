@@ -1,7 +1,5 @@
 package ir.mariaplayer.ui
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
@@ -11,11 +9,8 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.ColorUtils
 
 private val VelvetPrimary = Color(0xFFFF5C8A)
 private val VelvetOnPrimary = Color.White
@@ -94,42 +89,9 @@ val MariaShapes = Shapes(
 @Composable
 fun MariaPlayerTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicAccent: Color? = null,
     content: @Composable () -> Unit,
 ) {
-    val base = if (darkTheme) StandardDark else StandardLight
-    val targetPrimary = if (dynamicAccent != null) {
-        val hsl = FloatArray(3)
-        ColorUtils.colorToHSL(dynamicAccent.toArgb(), hsl)
-        hsl[1] = hsl[1].coerceIn(0.55f, 0.88f)
-        hsl[2] = if (darkTheme) hsl[2].coerceIn(0.56f, 0.72f) else hsl[2].coerceIn(0.36f, 0.48f)
-        Color(ColorUtils.HSLToColor(hsl))
-    } else {
-        base.primary
-    }
-    val animatedPrimary by animateColorAsState(
-        targetValue = targetPrimary,
-        animationSpec = tween(durationMillis = 450),
-        label = "themePrimary",
-    )
-    val onPrimary = if (ColorUtils.calculateLuminance(animatedPrimary.toArgb()) > 0.42) {
-        Color(0xFF171216)
-    } else {
-        Color.White
-    }
-    val blendedContainer = Color(
-        ColorUtils.blendARGB(
-            base.surface.toArgb(),
-            animatedPrimary.toArgb(),
-            if (darkTheme) 0.24f else 0.14f,
-        )
-    )
-    val colorScheme = base.copy(
-        primary = animatedPrimary,
-        onPrimary = onPrimary,
-        primaryContainer = blendedContainer,
-        onPrimaryContainer = if (darkTheme) Color(0xFFF5F7FB) else Color(0xFF171923),
-    )
+    val colorScheme = if (darkTheme) StandardDark else StandardLight
     MaterialTheme(
         colorScheme = colorScheme,
         typography = MikhakTypography,

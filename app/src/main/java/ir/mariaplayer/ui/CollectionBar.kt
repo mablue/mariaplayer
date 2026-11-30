@@ -1,35 +1,51 @@
 package ir.mariaplayer.ui
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ir.mariaplayer.R
 import ir.mariaplayer.data.Collection
+import ir.mariaplayer.data.CollectionRepository
 import ir.mariaplayer.i18n.LocalStrings
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -40,97 +56,272 @@ fun CollectionBar(
     onSelect: (Collection) -> Unit,
     onAdd: () -> Unit,
     onLongPress: (Collection) -> Unit,
+    onManageTabs: () -> Unit,
     modifier: Modifier = Modifier,
     counts: Map<String, Int> = emptyMap(),
 ) {
     val strings = LocalStrings.current
-    LazyRow(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        items(collections, key = { it.id }) { c ->
-            val selected = c.id == selectedId
-            val bgColor by animateColorAsState(
-                targetValue = if (selected) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                animationSpec = tween(220),
-                label = "chipBg",
-            )
-            val contentColor by animateColorAsState(
-                targetValue = if (selected) MaterialTheme.colorScheme.onPrimary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                animationSpec = tween(220),
-                label = "chipFg",
-            )
-            val count = counts[c.id]
-
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = bgColor,
-                contentColor = contentColor,
-                border = if (selected) null else BorderStroke(
-                    1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                ),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .combinedClickable(
-                        onClick = { onSelect(c) },
-                        onLongClick = { onLongPress(c) },
-                    ),
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 6.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LazyRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = c.label,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = contentColor,
-                    )
-                    if (count != null && count > 0) {
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = count.toString(),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = contentColor.copy(alpha = 0.78f),
+                items(collections, key = { it.id }) { c ->
+                    val selected = c.id == selectedId
+                    val contentColor = if (selected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    val count = counts[c.id]
+
+                    Column(
+                        modifier = Modifier
+                            .width(IntrinsicSize.Max)
+                            .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
+                            .combinedClickable(
+                                onClick = { onSelect(c) },
+                                onLongClick = { onLongPress(c) },
+                            )
+                            .padding(horizontal = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = c.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = contentColor,
+                                maxLines = 1,
+                            )
+                            if (count != null && count > 0) {
+                                Spacer(Modifier.width(5.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f)
+                                    },
+                                ) {
+                                    Text(
+                                        text = count.toString(),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = contentColor,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primary
+                                    else Color.Transparent
+                                ),
                         )
                     }
                 }
             }
-        }
-        item {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
-                contentColor = MaterialTheme.colorScheme.secondary,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+
+            IconButton(
                 onClick = onAdd,
-                modifier = Modifier.minimumInteractiveComponentSize(),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(36.dp),
             ) {
-                Row(
-                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_add),
-                        contentDescription = strings.newSmartListTitle,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.secondary,
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        strings.smartListChip,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.secondary,
-                    )
-                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_add),
+                    contentDescription = strings.newSmartListTitle,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            IconButton(
+                onClick = onManageTabs,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(36.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_edit),
+                    contentDescription = strings.manageTabsTitle,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        )
     }
+}
+
+@Composable
+fun ManageTabsDialog(
+    collections: List<Collection>,
+    onReorder: (List<String>) -> Unit,
+    onEditCollection: (Collection) -> Unit,
+    onAddCollection: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val s = LocalStrings.current
+    val fixedFirst = remember(collections) {
+        collections.firstOrNull { it.id == CollectionRepository.ALL_ID }
+    }
+    var movable by remember(collections) {
+        mutableStateOf(collections.filter { it.id != CollectionRepository.ALL_ID })
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(s.manageTabsTitle, fontWeight = FontWeight.Bold)
+                TextButton(onClick = {
+                    onDismiss()
+                    onAddCollection()
+                }) {
+                    Text("+ ${s.smartListChip}")
+                }
+            }
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (fixedFirst != null) {
+                    item(key = fixedFirst.id) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                fixedFirst.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+                itemsIndexed(movable, key = { _, item -> item.id }) { idx, coll ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f))
+                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                coll.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (coll.isParametric) {
+                                Text(
+                                    s.smartPlaylistTag,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                if (idx > 0) {
+                                    val next = movable.toMutableList().apply {
+                                        val tmp = this[idx - 1]
+                                        this[idx - 1] = this[idx]
+                                        this[idx] = tmp
+                                    }
+                                    movable = next
+                                    onReorder(
+                                        listOfNotNull(fixedFirst?.id) + next.map { it.id }
+                                    )
+                                }
+                            },
+                            enabled = idx > 0,
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_arrow_up),
+                                contentDescription = s.moveUpLabel,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (idx < movable.lastIndex) {
+                                    val next = movable.toMutableList().apply {
+                                        val tmp = this[idx + 1]
+                                        this[idx + 1] = this[idx]
+                                        this[idx] = tmp
+                                    }
+                                    movable = next
+                                    onReorder(
+                                        listOfNotNull(fixedFirst?.id) + next.map { it.id }
+                                    )
+                                }
+                            },
+                            enabled = idx < movable.lastIndex,
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_arrow_down),
+                                contentDescription = s.moveDownLabel,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                onDismiss()
+                                onEditCollection(coll)
+                            },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_edit),
+                                contentDescription = s.editTabLabel,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(s.closeLabel) }
+        },
+    )
 }

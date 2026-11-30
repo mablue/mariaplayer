@@ -18,8 +18,8 @@ import java.io.File
  */
 object AlbumArtCache {
 
-    private const val SIZE_PX = 256
-    private const val MEMORY_ITEMS = 80
+    private const val SIZE_PX = 160
+    private const val MEMORY_ITEMS = 72
 
     private val memory = object : LruCache<Long, Bitmap>(MEMORY_ITEMS) {
         override fun sizeOf(key: Long, value: Bitmap): Int = 1

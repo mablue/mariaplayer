@@ -16,9 +16,6 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
-import ir.mariaplayer.audio.AudioProfile
-import ir.mariaplayer.audio.FlowMode
-import ir.mariaplayer.audio.FlowQueueBuilder
 import ir.mariaplayer.data.PlaybackPrefs
 import ir.mariaplayer.data.ResumeState
 import ir.mariaplayer.data.Track
@@ -35,6 +32,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -58,7 +56,6 @@ data class PlaybackSnapshot(
     val abEndMs: Long? = null,
     val sleepRemainingMs: Long? = null,
     val sleepEndOfTrack: Boolean = false,
-    val activeFlowMode: FlowMode? = null,
 )
 
 val LocalPlaybackRepository = compositionLocalOf<PlaybackRepository?> { null }
@@ -76,25 +73,19 @@ class PlaybackRepository(private val context: Context) {
     private var prevTrackId: Long? = null
     private var prevPositionMs: Long = 0L
 
-    // Guard against STATE_READY / poller overwriting saved resume position while seeking
     private var pendingResumeTrackId: Long? = null
     private var pendingResumePosMs: Long = 0L
     private var pendingResumeUntilMs: Long = 0L
 
-    // Pro features state (SSOT)
+    private var lastSavedTickTrackId: Long? = null
+    private var lastSavedTickPosMs: Long = 0L
+    private var lastSavedTickElapsedMs: Long = 0L
+
     private var abStartMs: Long? = null
     private var abEndMs: Long? = null
     private var sleepDeadlineMs: Long? = null
     private var sleepEndOfTrack: Boolean = false
-    private var activeFlowMode: FlowMode? = null
     private var restoredVolumeAfterFade = true
-    private var skipIntroEnabled: Boolean = false
-    private var introEndByTrackId: Map<Long, Long> = emptyMap()
-
-    fun configureIntroSkip(enabled: Boolean, profiles: Map<Long, AudioProfile>) {
-        skipIntroEnabled = enabled
-        introEndByTrackId = profiles.mapValues { it.value.introEndMs }.filterValues { it >= 2_500L }
-    }
 
     fun bind(newController: MediaController) {
         if (controller === newController) return
@@ -141,7 +132,7 @@ class PlaybackRepository(private val context: Context) {
                 val oldId = oldPosition.mediaItem?.mediaId?.toLongOrNull()
                 val newId = newPosition.mediaItem?.mediaId?.toLongOrNull()
                 if (oldId != null && oldId != newId && oldPosition.positionMs > 1_000L) {
-                    scope.launch {
+                    saveScope.launch {
                         PlaybackPrefs.savePosition(context, oldId, oldPosition.positionMs)
                     }
                 }
@@ -173,7 +164,7 @@ class PlaybackRepository(private val context: Context) {
 
         pollerJob = scope.launch {
             while (isActive) {
-                val interval = if (abStartMs != null && abEndMs != null) 140L else 400L
+                val interval = if (abStartMs != null && abEndMs != null) 160L else 450L
                 delay(interval)
                 val c = controller ?: continue
                 if (c.playbackState == Player.STATE_ENDED) continue
@@ -181,14 +172,12 @@ class PlaybackRepository(private val context: Context) {
                 val pos = c.currentPosition.coerceAtLeast(0L)
                 prevPositionMs = pos
 
-                // A-B Loop enforcement
                 val a = abStartMs
                 val b = abEndMs
                 if (a != null && b != null && b > a + 300L && pos >= b) {
                     c.seekTo(a)
                 }
 
-                // Soft-fade Sleep Timer enforcement
                 val deadline = sleepDeadlineMs
                 if (deadline != null) {
                     val remaining = deadline - SystemClock.elapsedRealtime()
@@ -257,11 +246,6 @@ class PlaybackRepository(private val context: Context) {
         c.prepare()
     }
 
-    /**
-     * Core SSOT track click behavior:
-     * - Same loaded track: NEVER reset or seek; simply toggle play/pause.
-     * - Different track: persist outgoing position, resume clicked track from saved position.
-     */
     fun playOrToggleTrack(tracks: List<Track>, clickedTrack: Track) {
         val c = controller ?: return
         val currentId = c.currentMediaItem?.mediaId?.toLongOrNull()
@@ -285,7 +269,6 @@ class PlaybackRepository(private val context: Context) {
         val idx = tracks.indexOfFirst { it.id == clickedTrack.id }
         if (idx < 0) return
 
-        // Persist outgoing track's exact position immediately before switching
         val outgoingPos = c.currentPosition.coerceAtLeast(0L)
         if (currentId != null && outgoingPos > 1_000L) {
             saveScope.launch { PlaybackPrefs.savePosition(context, currentId, outgoingPos) }
@@ -297,16 +280,12 @@ class PlaybackRepository(private val context: Context) {
         scope.launch {
             val saved = PlaybackPrefs.readPosition(context, clickedTrack.id) ?: 0L
             val resumePos = sanitizeResumePosition(saved, clickedTrack.durationMs)
-            val effectivePos = if (resumePos == 0L && skipIntroEnabled) {
-                (introEndByTrackId[clickedTrack.id] ?: 0L)
-                    .coerceAtMost(max(0L, clickedTrack.durationMs - 5_000L))
-            } else resumePos
             val currentController = controller ?: return@launch
             pendingResumeTrackId = clickedTrack.id
-            pendingResumePosMs = effectivePos
+            pendingResumePosMs = resumePos
             pendingResumeUntilMs = SystemClock.elapsedRealtime() + 2_500L
 
-            currentController.setMediaItems(tracks.map(::toMediaItem), idx, effectivePos)
+            currentController.setMediaItems(tracks.map(::toMediaItem), idx, resumePos)
             if (currentController.repeatMode == Player.REPEAT_MODE_OFF) {
                 currentController.repeatMode = Player.REPEAT_MODE_ALL
             }
@@ -316,110 +295,21 @@ class PlaybackRepository(private val context: Context) {
         }
     }
 
-    /**
-     * Jumps directly to a track's detected chorus/peak hook for instant auditioning.
-     */
-    fun previewHook(track: Track, profile: AudioProfile?, tracks: List<Track>) {
-        val c = controller ?: return
-        val hookPos = (profile?.hookMs?.takeIf { it > 0L }
-            ?: (track.durationMs * 35L / 100L))
-            .coerceIn(0L, max(0L, track.durationMs - 5_000L))
-
-        val currentId = c.currentMediaItem?.mediaId?.toLongOrNull()
-        if (currentId == track.id && c.mediaItemCount > 0) {
-            c.seekTo(hookPos)
-            if (!c.isPlaying) c.play()
-            updateSnapshot(c)
-            return
-        }
-
-        val idx = tracks.indexOfFirst { it.id == track.id }
-        if (idx < 0) return
-
-        val outgoingPos = c.currentPosition.coerceAtLeast(0L)
-        if (currentId != null && outgoingPos > 1_000L) {
-            saveScope.launch { PlaybackPrefs.savePosition(context, currentId, outgoingPos) }
-        }
-
-        pendingResumeTrackId = track.id
-        pendingResumePosMs = hookPos
-        pendingResumeUntilMs = SystemClock.elapsedRealtime() + 2_500L
-        abStartMs = null
-        abEndMs = null
-
-        c.setMediaItems(tracks.map(::toMediaItem), idx, hookPos)
-        c.prepare()
-        c.play()
-        updateSnapshot(c)
-    }
-
-    /**
-     * Reorders queue seamlessly around the active track using BPM + Energy continuity.
-     */
-    fun applySmartFlow(
-        tracks: List<Track>,
-        profiles: Map<Long, AudioProfile>,
-        mode: FlowMode,
-    ): List<Track> {
-        if (tracks.isEmpty()) return tracks
-        val c = controller
-        val currentId = c?.currentMediaItem?.mediaId?.toLongOrNull()
-        val ordered = FlowQueueBuilder.buildFlow(tracks, profiles, mode, anchorTrackId = currentId)
-        activeFlowMode = mode
-        if (c == null) return ordered
-
-        if (currentId != null && ordered.firstOrNull()?.id == currentId && c.mediaItemCount > 0) {
-            // Keep currently playing item untouched so playback doesn't stutter or reset!
-            val curIdx = c.currentMediaItemIndex
-            if (curIdx > 0) c.removeMediaItems(0, curIdx)
-            if (c.mediaItemCount > 1) c.removeMediaItems(1, c.mediaItemCount)
-            c.shuffleModeEnabled = false
-            val remainingItems = ordered.drop(1).map(::toMediaItem)
-            if (remainingItems.isNotEmpty()) c.addMediaItems(remainingItems)
-        } else {
-            val first = ordered.first()
-            scope.launch {
-                val saved = PlaybackPrefs.readPosition(context, first.id) ?: 0L
-                val resumePos = sanitizeResumePosition(saved, first.durationMs)
-                val ctrl = controller ?: return@launch
-                pendingResumeTrackId = first.id
-                pendingResumePosMs = resumePos
-                pendingResumeUntilMs = SystemClock.elapsedRealtime() + 2_500L
-                ctrl.shuffleModeEnabled = false
-                ctrl.setMediaItems(ordered.map(::toMediaItem), 0, resumePos)
-                ctrl.repeatMode = Player.REPEAT_MODE_ALL
-                ctrl.prepare()
-                ctrl.play()
-            }
-        }
-        updateSnapshot(c)
-        return ordered
-    }
-
-    fun playQueueImmediately(tracks: List<Track>, startIndex: Int = 0, flowMode: FlowMode? = null) {
+    fun playQueueImmediately(tracks: List<Track>, startIndex: Int = 0) {
         val c = controller ?: return
         if (tracks.isEmpty() || startIndex !in tracks.indices) return
         val first = tracks[startIndex]
-        val startPos = if (skipIntroEnabled) {
-            (introEndByTrackId[first.id] ?: 0L).coerceAtMost(max(0L, first.durationMs - 5_000L))
-        } else 0L
-        activeFlowMode = flowMode
         abStartMs = null
         abEndMs = null
         pendingResumeTrackId = first.id
-        pendingResumePosMs = startPos
+        pendingResumePosMs = 0L
         pendingResumeUntilMs = SystemClock.elapsedRealtime() + 2_500L
         c.shuffleModeEnabled = false
-        c.setMediaItems(tracks.map(::toMediaItem), startIndex, startPos)
+        c.setMediaItems(tracks.map(::toMediaItem), startIndex, 0L)
         c.repeatMode = Player.REPEAT_MODE_ALL
         c.prepare()
         c.play()
         updateSnapshot(c)
-    }
-
-    fun clearSmartFlowMode() {
-        activeFlowMode = null
-        controller?.let { updateSnapshot(it) }
     }
 
     fun togglePlayPause() {
@@ -468,7 +358,6 @@ class PlaybackRepository(private val context: Context) {
         } else {
             c.shuffleModeEnabled = !c.shuffleModeEnabled
         }
-        if (c.shuffleModeEnabled) activeFlowMode = null
         updateSnapshot(c)
     }
 
@@ -489,10 +378,6 @@ class PlaybackRepository(private val context: Context) {
         updateSnapshot(c)
     }
 
-    /**
-     * 3-step A-B Loop:
-     * 1) Set A -> 2) Set B & start looping -> 3) Clear A-B loop.
-     */
     fun toggleAbLoopPoint() {
         val c = controller ?: return
         val pos = c.currentPosition.coerceAtLeast(0L)
@@ -562,7 +447,6 @@ class PlaybackRepository(private val context: Context) {
             abEndMs = abEndMs,
             sleepRemainingMs = remainingSleep,
             sleepEndOfTrack = sleepEndOfTrack,
-            activeFlowMode = activeFlowMode,
         )
     }
 
@@ -570,18 +454,28 @@ class PlaybackRepository(private val context: Context) {
         pendingResumeTrackId == trackId && SystemClock.elapsedRealtime() < pendingResumeUntilMs
 
     private fun persistTick(c: MediaController) {
+        if (!c.isPlaying) return
         val tid = c.currentMediaItem?.mediaId?.toLongOrNull() ?: return
         if (isResumeSeekPending(tid)) return
         val pos = c.currentPosition
         if (pos <= 1_000L) return
-        scope.launch { PlaybackPrefs.savePosition(context, tid, pos) }
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastSavedTickElapsedMs < 8_000L) return
+        if (tid == lastSavedTickTrackId && abs(pos - lastSavedTickPosMs) < 3_000L) return
+        lastSavedTickElapsedMs = now
+        lastSavedTickTrackId = tid
+        lastSavedTickPosMs = pos
+        saveScope.launch { PlaybackPrefs.savePosition(context, tid, pos) }
     }
 
     private fun persistPause(c: MediaController) {
         val tid = c.currentMediaItem?.mediaId?.toLongOrNull() ?: return
         if (isResumeSeekPending(tid)) return
         val pos = c.currentPosition
-        scope.launch {
+        lastSavedTickTrackId = tid
+        lastSavedTickPosMs = pos
+        lastSavedTickElapsedMs = SystemClock.elapsedRealtime()
+        saveScope.launch {
             PlaybackPrefs.save(context, tid, pos)
             if (pos > 1_000L) PlaybackPrefs.savePosition(context, tid, pos)
         }
@@ -595,15 +489,15 @@ class PlaybackRepository(private val context: Context) {
             Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
             Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> {
                 if (oldId != null) {
-                    scope.launch { PlaybackPrefs.clearPosition(context, oldId) }
+                    saveScope.launch { PlaybackPrefs.clearPosition(context, oldId) }
                 }
                 c.currentMediaItem?.mediaId?.toLongOrNull()?.let { freshId ->
-                    scope.launch { PlaybackPrefs.save(context, freshId, 0L) }
+                    saveScope.launch { PlaybackPrefs.save(context, freshId, 0L) }
                 }
             }
             Player.MEDIA_ITEM_TRANSITION_REASON_SEEK -> {
                 if (oldId != null && oldPos > 1_000L) {
-                    scope.launch { PlaybackPrefs.savePosition(context, oldId, oldPos) }
+                    saveScope.launch { PlaybackPrefs.savePosition(context, oldId, oldPos) }
                 }
             }
         }
@@ -613,13 +507,7 @@ class PlaybackRepository(private val context: Context) {
                 val saved = PlaybackPrefs.readPosition(context, newId)
                 val metaDur = c.currentMediaItem?.mediaMetadata?.extras?.getLong("durationMs") ?: 0L
                 val dur = max(c.duration.coerceAtLeast(0L), metaDur)
-                val resumeTarget = sanitizeResumePosition(saved ?: 0L, dur)
-                val introEnd = introEndByTrackId[newId] ?: 0L
-                val targetPos = if (resumeTarget > 1_000L) {
-                    resumeTarget
-                } else if (skipIntroEnabled && introEnd >= 2_500L) {
-                    if (dur > 5_000L) introEnd.coerceAtMost(dur - 5_000L) else introEnd
-                } else 0L
+                val targetPos = sanitizeResumePosition(saved ?: 0L, dur)
                 if (targetPos > 1_000L && c.currentMediaItem?.mediaId?.toLongOrNull() == newId) {
                     pendingResumeTrackId = newId
                     pendingResumePosMs = targetPos
@@ -639,14 +527,14 @@ class PlaybackRepository(private val context: Context) {
             Player.STATE_READY -> {
                 if (pendingResumeTrackId == tid) {
                     val target = pendingResumePosMs
-                    if (target > 1_000L && kotlin.math.abs(c.currentPosition - target) > 2_000L) {
+                    if (target > 1_000L && abs(c.currentPosition - target) > 2_000L) {
                         c.seekTo(target)
                     }
                     pendingResumeTrackId = null
                     pendingResumeUntilMs = 0L
                 }
                 prevPositionMs = c.currentPosition
-                scope.launch {
+                saveScope.launch {
                     PlaybackPrefs.save(context, tid, c.currentPosition)
                     if (c.currentPosition > 1_000L) {
                         PlaybackPrefs.savePosition(context, tid, c.currentPosition)
@@ -655,7 +543,7 @@ class PlaybackRepository(private val context: Context) {
             }
             Player.STATE_ENDED -> {
                 prevPositionMs = 0L
-                scope.launch {
+                saveScope.launch {
                     PlaybackPrefs.clearPosition(context, tid)
                     PlaybackPrefs.save(context, tid, 0L)
                 }

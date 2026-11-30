@@ -394,11 +394,11 @@ private suspend fun runAllTests(
     }
     test("SortMode labels complete") {
         val modes = SortMode.entries
-        if (modes.size != 5) throw IllegalStateException("size=${modes.size}")
+        if (modes.size != 8) throw IllegalStateException("size=${modes.size}")
         modes.forEach { m ->
             if (m.label.isBlank()) throw IllegalStateException("blank: $m")
         }
-        "5 labels"
+        "8 labels"
     }
     test("Lyrics scorer RTL") {
         val s = LyricsScorer.score(

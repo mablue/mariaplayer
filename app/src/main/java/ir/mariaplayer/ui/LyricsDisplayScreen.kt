@@ -1,18 +1,8 @@
 package ir.mariaplayer.ui
 
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.media.MediaMetadataRetriever
 import android.net.Uri
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -43,17 +34,19 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,14 +54,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -77,16 +68,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.session.MediaController
 import ir.mariaplayer.R
+import ir.mariaplayer.i18n.LocalStrings
 import ir.mariaplayer.lyrics.LrcLine
 import ir.mariaplayer.lyrics.LrcParser
 import ir.mariaplayer.lyrics.LyricsCache
 import ir.mariaplayer.lyrics.LyricsFetcher
-import ir.mariaplayer.translate.OnlineTranslator
+import ir.mariaplayer.lyrics.LyricsProbeCache
 import ir.mariaplayer.lyrics.LyricsResult
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import ir.mariaplayer.playback.LocalPlaybackRepository
+import ir.mariaplayer.translate.OnlineTranslator
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.net.URLEncoder
 import java.util.Locale
 import kotlin.math.abs
@@ -111,6 +102,7 @@ fun LyricsDisplayScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val strings = LocalStrings.current
 
     val item = controller?.currentMediaItem
     val mediaId = item?.mediaId
@@ -119,19 +111,16 @@ fun LyricsDisplayScreen(
     val rawArtist = item?.mediaMetadata?.artist?.toString().orEmpty()
     val filename = item?.mediaMetadata?.extras?.getString("filename").orEmpty()
     val folder = item?.mediaMetadata?.extras?.getString("folder").orEmpty()
-    val contentUri = item?.localConfiguration?.uri
     val durationMs = controller?.duration?.takeIf { it > 0 } ?: 0L
 
     var prefs by remember { mutableStateOf(DisplayPrefs()) }
     var settingsOpen by remember { mutableStateOf(false) }
     var state by remember(mediaId) { mutableStateOf<DispState>(DispState.Editing) }
     var editingFrom by remember(mediaId) { mutableStateOf<DispState?>(null) }
-    var trigger by remember(mediaId) { mutableStateOf(0) }
+    var trigger by remember(mediaId) { mutableIntStateOf(0) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(controller?.isPlaying ?: false) }
-    var albumArt by remember(mediaId) { mutableStateOf<Bitmap?>(null) }
     var translations by remember(mediaId) { mutableStateOf<List<String>?>(null) }
-    var translating by remember(mediaId) { mutableStateOf(false) }
 
     val fnParsed = remember(filename) { parseFilename(filename) }
     var editTitle by remember(mediaId) {
@@ -143,26 +132,6 @@ fun LyricsDisplayScreen(
 
     LaunchedEffect(Unit) { prefs = LyricsDisplayPrefs.read(context) }
 
-    LaunchedEffect(mediaId, contentUri) {
-        albumArt = if (contentUri == null) null else withContext(Dispatchers.IO) {
-            runCatching {
-                val mmr = MediaMetadataRetriever()
-                try {
-                    mmr.setDataSource(context, contentUri)
-                    val raw = mmr.embeddedPicture ?: return@runCatching null
-                    val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size)
-                        ?: return@runCatching null
-                    val scaled = Bitmap.createScaledBitmap(bmp, 160, 160, true)
-                    if (scaled !== bmp) bmp.recycle()
-                    scaled
-                } finally {
-                    runCatching { mmr.release() }
-                }
-            }.getOrNull()
-        }
-    }
-
-    // Load cached lyrics on track change
     LaunchedEffect(mediaId, trackId) {
         val id = trackId ?: run {
             state = DispState.Editing
@@ -175,11 +144,17 @@ fun LyricsDisplayScreen(
                 if (lines.isNotEmpty()) DispState.Synced(lines) else DispState.Editing
             }
             !c.plain.isNullOrBlank() -> DispState.Plain(c.plain!!)
-            else -> DispState.Editing
+            else -> {
+                val probed = LyricsProbeCache.get(id)
+                when {
+                    probed == null || probed.isEmpty() -> DispState.Editing
+                    probed.size == 1 -> DispState.Preview(probed[0], probed)
+                    else -> DispState.Results(probed)
+                }
+            }
         }
     }
 
-    // Search
     LaunchedEffect(mediaId, trigger) {
         if (trigger == 0) return@LaunchedEffect
         state = DispState.Loading
@@ -187,6 +162,9 @@ fun LyricsDisplayScreen(
             val results = LyricsFetcher().fetchAll(
                 editTitle, editArtist, (durationMs / 1000).toInt(),
             )
+            if (trackId != null && results.isNotEmpty()) {
+                LyricsProbeCache.put(trackId, results)
+            }
             state = when {
                 results.isEmpty() -> DispState.NotFound
                 results.size == 1 -> DispState.Preview(results[0], results)
@@ -199,20 +177,17 @@ fun LyricsDisplayScreen(
         }
     }
 
-    // PR-L47: translation effect — runs on Synced state + showTranslation toggle.
     LaunchedEffect(state, prefs.showTranslation, prefs.translationLang, trackId) {
         if (!prefs.showTranslation) { translations = null; return@LaunchedEffect }
         val synced = state as? DispState.Synced ?: return@LaunchedEffect
         val id = trackId ?: return@LaunchedEffect
 
-        // Cache check
         val cached = LyricsCache.readTranslation(context, id, prefs.translationLang)
         if (cached != null && cached.size == synced.lines.size) {
             translations = cached
             return@LaunchedEffect
         }
 
-        translating = true
         try {
             val texts = synced.lines.map { it.text }
             val result = OnlineTranslator.translateBatch(texts, prefs.translationLang)
@@ -224,98 +199,106 @@ fun LyricsDisplayScreen(
             }
         } catch (_: Throwable) {
             translations = null
-        } finally {
-            translating = false
         }
     }
 
-    val repository = ir.mariaplayer.playback.LocalPlaybackRepository.current
+    val repository = LocalPlaybackRepository.current
     if (repository != null) {
         val snap by repository.state.collectAsState()
-        LaunchedEffect(snap) {
+        LaunchedEffect(snap.positionMs, snap.isPlaying) {
             positionMs = snap.positionMs
             playing = snap.isPlaying
         }
     }
 
-    Box(Modifier.fillMaxSize().background(fallbackBackground())) {
-        albumArt?.let { bmp ->
-            Image(
-                bitmap = bmp.asImageBitmap(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-                    .blur(90.dp)
-                    .graphicsLayer(alpha = 0.55f),
-            )
-        }
-        Box(
-            Modifier.fillMaxSize().background(
+    val onBg = MaterialTheme.colorScheme.onBackground
+    val onMuted = MaterialTheme.colorScheme.onSurfaceVariant
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .background(
                 Brush.verticalGradient(
                     listOf(
-                        Color.Black.copy(alpha = 0.35f),
-                        Color.Black.copy(alpha = 0.65f),
-                        Color.Black.copy(alpha = 0.9f),
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                        Color.Transparent,
+                        Color.Transparent,
                     )
                 )
-            )
-        )
-
+            ),
+    ) {
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = {
-                    val restore = editingFrom
-                    if (restore != null && state is DispState.Editing) {
-                        state = restore
-                        editingFrom = null
-                    } else if (state is DispState.Editing || state is DispState.Synced ||
-                        state is DispState.Plain || state is DispState.NotFound ||
-                        state is DispState.Error) {
-                        onBack()
-                    } else {
-                        state = DispState.Editing
-                    }
-                }) {
+                IconButton(
+                    onClick = {
+                        val restore = editingFrom
+                        if (restore != null && state is DispState.Editing) {
+                            state = restore
+                            editingFrom = null
+                        } else if (state is DispState.Editing || state is DispState.Synced ||
+                            state is DispState.Plain || state is DispState.NotFound ||
+                            state is DispState.Error) {
+                            onBack()
+                        } else {
+                            state = DispState.Editing
+                        }
+                    },
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("lyrics_back_btn"),
+                ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_arrow_down),
-                        contentDescription = "Back", tint = Color.White,
+                        contentDescription = strings.lyricsBackBtn,
+                        tint = onBg,
                     )
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
                         editTitle.ifBlank { rawTitle.ifBlank { "—" } },
-                        color = Color.White,
+                        color = onBg,
                         style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     if (editArtist.isNotBlank()) {
                         Text(
-                            editArtist, color = Color.White.copy(alpha = 0.6f),
+                            editArtist,
+                            color = onMuted,
                             style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
                 if (state !is DispState.Editing) {
-                    IconButton(onClick = {
-                        if (state !is DispState.Editing) {
-                            editingFrom = state
-                            state = DispState.Editing
-                        }
-                    }) {
+                    IconButton(
+                        onClick = {
+                            if (state !is DispState.Editing) {
+                                editingFrom = state
+                                state = DispState.Editing
+                            }
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("lyrics_edit_btn"),
+                    ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_edit),
-                            contentDescription = "Edit tags", tint = Color.White,
+                            contentDescription = strings.lyricsEditBtn,
+                            tint = onBg,
                         )
                     }
                 }
-                IconButton(onClick = { settingsOpen = true }) {
+                IconButton(
+                    onClick = { settingsOpen = true },
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("lyrics_settings_btn"),
+                ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_settings),
-                        contentDescription = "Settings", tint = Color.White,
+                        contentDescription = strings.toolsDesc,
+                        tint = onBg,
                     )
                 }
             }
@@ -332,7 +315,7 @@ fun LyricsDisplayScreen(
                         onSearch = { trigger += 1 },
                         onPaste = { state = DispState.PasteSheet },
                     )
-                    DispState.Loading -> LoadingPulse()
+                    DispState.Loading -> LoadingBody(strings.lyricsSearching)
                     is DispState.Results -> ResultsListBody(
                         results = s.results,
                         onSelect = { sel -> state = DispState.Preview(sel, s.results) },
@@ -348,6 +331,7 @@ fun LyricsDisplayScreen(
                                         context, id,
                                         s.result.syncedLyrics, s.result.plainLyrics,
                                     )
+                                    LyricsProbeCache.clear(id)
                                     state = when {
                                         !s.result.syncedLyrics.isNullOrBlank() -> {
                                             val lines = LrcParser.parse(s.result.syncedLyrics)
@@ -379,9 +363,7 @@ fun LyricsDisplayScreen(
                         onEdit = { state = DispState.Editing },
                         onPaste = { state = DispState.PasteSheet },
                         onGoogle = {
-                            val q = URLEncoder.encode(
-                                "$editTitle $editArtist lyrics", "UTF-8"
-                            )
+                            val q = URLEncoder.encode("$editTitle $editArtist lyrics", "UTF-8")
                             context.startActivity(
                                 Intent(
                                     Intent.ACTION_VIEW,
@@ -397,6 +379,7 @@ fun LyricsDisplayScreen(
                             if (id != null && text.isNotBlank()) {
                                 scope.launch {
                                     LyricsCache.writeLyrics(context, id, null, text)
+                                    LyricsProbeCache.clear(id)
                                     state = DispState.Plain(text)
                                 }
                             } else {
@@ -413,7 +396,7 @@ fun LyricsDisplayScreen(
             }
 
             if (controller != null) {
-                GlassControls(controller, positionMs, durationMs, playing)
+                LyricsControlsBar(controller, positionMs, durationMs, playing)
             }
         }
     }
@@ -430,15 +413,9 @@ fun LyricsDisplayScreen(
     }
 }
 
-private fun fallbackBackground(): Brush = Brush.verticalGradient(
-    listOf(Color(0xFF0A0A12), Color(0xFF050508), Color.Black)
-)
-
 private fun parseFilename(filename: String): Pair<String, String>? {
     if (filename.isBlank()) return null
-    val base = filename.substringBeforeLast('.')
-        .replace('_', ' ')
-        .trim()
+    val base = filename.substringBeforeLast('.').replace('_', ' ').trim()
     if (base.isBlank()) return null
     val stripped = Regex("^\\s*\\d{1,4}\\s*[.\\-)]\\s*").replace(base, "").trim()
     val seps = listOf(" - ", " – ", " — ", " | ")
@@ -467,40 +444,20 @@ private fun stripLrc(s: String): String =
         .trim()
 
 @Composable
-private fun LoadingPulse() {
-    val t = rememberInfiniteTransition(label = "loading")
-    val scale by t.animateFloat(
-        initialValue = 0.85f, targetValue = 1.18f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ), label = "scale",
-    )
-    val alpha by t.animateFloat(
-        initialValue = 0.35f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ), label = "alpha",
-    )
+private fun LoadingBody(label: String) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator()
+            Spacer(Modifier.height(16.dp))
             Text(
-                "♪", fontSize = 84.sp,
-                color = Color.White.copy(alpha = alpha),
-                modifier = Modifier.graphicsLayer(scaleX = scale, scaleY = scale),
-            )
-            Spacer(Modifier.height(20.dp))
-            Text(
-                "Searching 3 sources…",
-                color = Color.White.copy(alpha = 0.7f),
+                label,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EditForm(
     editTitle: String,
@@ -512,58 +469,63 @@ private fun EditForm(
     onSearch: () -> Unit,
     onPaste: () -> Unit,
 ) {
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedTextColor = Color.White,
-        unfocusedTextColor = Color.White,
-        focusedBorderColor = Color.White.copy(alpha = 0.65f),
-        unfocusedBorderColor = Color.White.copy(alpha = 0.3f),
-        focusedLabelColor = Color.White,
-        unfocusedLabelColor = Color.White.copy(alpha = 0.55f),
-        cursorColor = Color.White,
-    )
+    val s = LocalStrings.current
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 24.dp),
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("Lyrics", color = Color.White, style = MaterialTheme.typography.titleLarge)
+        Text(
+            s.lyricsScreenTitle,
+            color = MaterialTheme.colorScheme.onBackground,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+        )
         Spacer(Modifier.height(6.dp))
         Text(
-            "Fix tags if needed, then search.",
-            color = Color.White.copy(alpha = 0.55f),
+            s.lyricsEditHint,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(20.dp))
         OutlinedTextField(
-            value = editTitle, onValueChange = onTitleChange,
-            label = { Text("Title") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth(), colors = fieldColors,
+            value = editTitle,
+            onValueChange = onTitleChange,
+            label = { Text(s.lyricsTitleLabel) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("lyrics_title_input"),
         )
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(
-            value = editArtist, onValueChange = onArtistChange,
-            label = { Text("Artist (optional)") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth(), colors = fieldColors,
+            value = editArtist,
+            onValueChange = onArtistChange,
+            label = { Text(s.lyricsArtistLabel) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("lyrics_artist_input"),
         )
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(16.dp))
         if (filename.isNotBlank()) {
-            FieldBlock("File", filename)
-            Spacer(Modifier.height(10.dp))
+            FieldBlock(s.lyricsFileLabel, filename)
+            Spacer(Modifier.height(8.dp))
         }
-        if (folder.isNotBlank()) FieldBlock("Folder", folder)
+        if (folder.isNotBlank()) FieldBlock(s.lyricsFolderLabel, folder)
         Spacer(Modifier.height(24.dp))
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = if (editTitle.isNotBlank()) Color.White.copy(alpha = 0.20f)
-                    else Color.White.copy(alpha = 0.06f),
-            modifier = Modifier.clickable(enabled = editTitle.isNotBlank(), onClick = onSearch),
+            color = if (editTitle.isNotBlank()) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier
+                .clickable(enabled = editTitle.isNotBlank(), onClick = onSearch)
+                .testTag("lyrics_search_submit"),
         ) {
             Text(
-                "🔍 Search lyrics",
-                color = if (editTitle.isNotBlank()) Color.White
-                        else Color.White.copy(alpha = 0.4f),
-                modifier = Modifier.padding(horizontal = 36.dp, vertical = 12.dp),
+                s.lyricsSearchBtn,
+                color = if (editTitle.isNotBlank()) MaterialTheme.colorScheme.onPrimary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
@@ -571,29 +533,41 @@ private fun EditForm(
         Spacer(Modifier.height(12.dp))
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = Color.White.copy(alpha = 0.10f),
-            modifier = Modifier.clickable(onClick = onPaste),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier
+                .clickable(onClick = onPaste)
+                .testTag("lyrics_paste_open"),
         ) {
             Text(
-                "📋 Paste lyrics",
-                color = Color.White.copy(alpha = 0.85f),
-                modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp),
+                s.lyricsPasteBtn,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 26.dp, vertical = 12.dp),
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        Spacer(Modifier.height(40.dp))
+        Spacer(Modifier.height(32.dp))
     }
 }
 
 @Composable
 private fun FieldBlock(label: String, value: String) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = Color.White.copy(alpha = 0.45f),
-            style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
+        Text(
+            label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+        )
         Spacer(Modifier.height(2.dp))
-        Text(value, color = Color.White.copy(alpha = 0.8f),
+        Text(
+            value,
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
             style = MaterialTheme.typography.bodySmall,
-            textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            textAlign = TextAlign.Center,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -603,29 +577,32 @@ private fun ResultsListBody(
     onSelect: (LyricsResult) -> Unit,
     onBack: () -> Unit,
 ) {
+    val s = LocalStrings.current
     val bySource = results.groupingBy { it.source }.eachCount()
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
                 Icon(
                     painter = painterResource(R.drawable.ic_arrow_down),
-                    contentDescription = "Back", tint = Color.White,
+                    contentDescription = s.lyricsBackBtn,
+                    tint = MaterialTheme.colorScheme.onBackground,
                 )
             }
             Column(Modifier.weight(1f)) {
                 Text(
-                    "${results.size} result${if (results.size == 1) "" else "s"}",
-                    color = Color.White,
+                    s.lyricsResultsCount(results.size),
+                    color = MaterialTheme.colorScheme.onBackground,
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                 )
                 Text(
                     bySource.entries.joinToString(" · ") {
                         "${sourceLabel(it.key)} ${it.value}"
                     },
-                    color = Color.White.copy(alpha = 0.5f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -642,6 +619,7 @@ private fun ResultsListBody(
 
 @Composable
 private fun ResultCard(r: LyricsResult, onClick: () -> Unit) {
+    val s = LocalStrings.current
     val isSynced = !r.syncedLyrics.isNullOrBlank()
     val preview = (r.plainLyrics ?: stripLrc(r.syncedLyrics ?: ""))
         .replace("\n", " ")
@@ -650,18 +628,19 @@ private fun ResultCard(r: LyricsResult, onClick: () -> Unit) {
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = Color.White.copy(alpha = 0.07f),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = Color.White.copy(alpha = 0.15f),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
                 ) {
                     Text(
                         sourceLabel(r.source),
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
@@ -670,13 +649,13 @@ private fun ResultCard(r: LyricsResult, onClick: () -> Unit) {
                 Spacer(Modifier.width(8.dp))
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = if (isSynced) Color(0xFF4CAF50).copy(alpha = 0.25f)
-                            else Color.White.copy(alpha = 0.10f),
+                    color = if (isSynced) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceVariant,
                 ) {
                     Text(
-                        if (isSynced) "♪ synced" else "text only",
-                        color = if (isSynced) Color(0xFF81C784)
-                                else Color.White.copy(alpha = 0.7f),
+                        if (isSynced) "♪ ${s.lyricsSyncedBadge}" else s.lyricsPlainBadge,
+                        color = if (isSynced) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         style = MaterialTheme.typography.labelSmall,
                     )
@@ -685,15 +664,15 @@ private fun ResultCard(r: LyricsResult, onClick: () -> Unit) {
                 if (r.durationSec != null) {
                     Text(
                         formatMs(r.durationSec * 1000L),
-                        color = Color.White.copy(alpha = 0.5f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                r.title.ifBlank { "Untitled" },
-                color = Color.White,
+                r.title.ifBlank { "—" },
+                color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
@@ -702,7 +681,7 @@ private fun ResultCard(r: LyricsResult, onClick: () -> Unit) {
             if (r.artist.isNotBlank()) {
                 Text(
                     r.artist,
-                    color = Color.White.copy(alpha = 0.6f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -712,7 +691,7 @@ private fun ResultCard(r: LyricsResult, onClick: () -> Unit) {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     preview + if (preview.length >= 120) "…" else "",
-                    color = Color.White.copy(alpha = 0.45f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -728,6 +707,7 @@ private fun PreviewBody(
     onConfirm: () -> Unit,
     onBack: () -> Unit,
 ) {
+    val s = LocalStrings.current
     val isSynced = !result.syncedLyrics.isNullOrBlank()
     val fullText = (result.syncedLyrics ?: result.plainLyrics ?: "")
         .replace(Regex("\\[\\d{1,3}:\\d{2}(?:\\.\\d{1,3})?]"), "")
@@ -738,25 +718,27 @@ private fun PreviewBody(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
                 Icon(
                     painter = painterResource(R.drawable.ic_arrow_down),
-                    contentDescription = "Back", tint = Color.White,
+                    contentDescription = s.lyricsBackBtn,
+                    tint = MaterialTheme.colorScheme.onBackground,
                 )
             }
             Column(Modifier.weight(1f)) {
                 Text(
-                    result.title.ifBlank { "Untitled" },
-                    color = Color.White,
+                    result.title.ifBlank { "—" },
+                    color = MaterialTheme.colorScheme.onBackground,
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     "${sourceLabel(result.source)} · " +
-                        (if (isSynced) "synced" else "plain") +
+                        (if (isSynced) s.lyricsSyncedBadge else s.lyricsPlainBadge) +
                         (if (result.artist.isNotBlank()) " · ${result.artist}" else ""),
-                    color = Color.White.copy(alpha = 0.55f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -765,42 +747,46 @@ private fun PreviewBody(
         }
 
         Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
                 fullText,
-                color = Color.White.copy(alpha = 0.92f),
+                color = MaterialTheme.colorScheme.onBackground,
                 fontSize = 16.sp,
-                lineHeight = 24.sp,
+                lineHeight = 25.sp,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(40.dp))
+            Spacer(Modifier.height(32.dp))
         }
 
         Surface(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = Color.White.copy(alpha = 0.10f),
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(onClick = onBack) {
-                    Text("Back", color = Color.White.copy(alpha = 0.7f))
+                    Text(s.lyricsBackBtn)
                 }
                 Spacer(Modifier.weight(1f))
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    color = Color(0xFF4CAF50).copy(alpha = 0.85f),
-                    modifier = Modifier.clickable(onClick = onConfirm),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.clickable(onClick = onConfirm).testTag("lyrics_use_this"),
                 ) {
                     Text(
-                        "✓ Use this",
-                        color = Color.White,
+                        "✓ ${s.lyricsUseThisBtn}",
+                        color = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
@@ -823,9 +809,9 @@ private fun SyncedBody(
     val rawActive = LrcParser.activeIndex(lines, positionMs)
     val active = if (rawActive < 0) 0 else rawActive
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val vp = maxHeight * 0.5f
+        val vp = maxHeight * 0.45f
         LaunchedEffect(active, maxHeight) {
-            try { listState.animateScrollToItem(active) } catch (_: Exception) {}
+            runCatching { listState.animateScrollToItem(active) }
         }
         LazyColumn(
             state = listState,
@@ -844,12 +830,6 @@ private fun SyncedBody(
                 )
             }
         }
-        Box(Modifier.fillMaxWidth().height(70.dp).background(
-            Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent))
-        ))
-        Box(Modifier.fillMaxWidth().height(110.dp).align(Alignment.BottomCenter).background(
-            Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))
-        ))
     }
 }
 
@@ -862,54 +842,45 @@ private fun SyncedLine(
     prefs: DisplayPrefs,
     onClick: () -> Unit,
 ) {
-    val targetAlpha = when {
+    val alpha = when {
         isActive -> 1f
         distance == 1 -> 0.65f
-        distance == 2 -> 0.35f
-        distance == 3 -> 0.18f
-        distance == 4 -> 0.06f
-        else -> 0f
+        distance == 2 -> 0.40f
+        else -> 0.22f
     }
-    val targetBlur = when {
-        isActive -> 0f
-        distance == 1 -> 2f
-        distance == 2 -> 5f
-        distance == 3 -> 8f
-        else -> 0f
-    }
-    val targetScale = when {
-        isActive -> 1f
-        distance == 1 -> 0.94f
-        else -> 0.88f
-    }
-    val alpha by animateFloatAsState(targetAlpha, label = "lyricAlpha")
-    val blurAmt by animateFloatAsState(targetBlur, label = "lyricBlur")
-    val scale by animateFloatAsState(targetScale, label = "lyricScale")
     val fontSize = if (isActive) prefs.activeFontSize else prefs.fontSize
-    val color = if (isActive) Color(prefs.colorActive) else Color.White
-    val base = Modifier
-        .fillMaxWidth()
-        .clickable(onClick = onClick)
-        .padding(horizontal = 24.dp, vertical = 10.dp)
-        .graphicsLayer(alpha = alpha, scaleX = scale, scaleY = scale)
-    val withBlur = if (blurAmt >= 1f && alpha > 0.05f) base.blur(blurAmt.dp) else base
-    Column(withBlur, horizontalAlignment = Alignment.CenterHorizontally) {
+    val isLightBg = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val activeColor = if (prefs.colorActive == 0xFFFFFDF8L) {
+        if (isLightBg) MaterialTheme.colorScheme.primary else Color(0xFFFFFDF8L)
+    } else {
+        Color(prefs.colorActive)
+    }
+    val lineColor = if (isActive) activeColor else MaterialTheme.colorScheme.onBackground.copy(alpha = alpha)
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 24.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         Text(
-            text.ifBlank { "♪" }, color = color, fontSize = fontSize.sp,
+            text.ifBlank { "♪" },
+            color = lineColor,
+            fontSize = fontSize.sp,
             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-            textAlign = TextAlign.Center, lineHeight = (fontSize * 1.2f).sp,
+            textAlign = TextAlign.Center,
+            lineHeight = (fontSize * 1.25f).sp,
         )
-        // PR-L47: translation under each line, only on active/first-neighbor
-        // (reduces visual noise; users can read the full list in the sheet).
         if (isActive && !translation.isNullOrBlank()) {
             Spacer(Modifier.height(6.dp))
             Text(
                 translation,
-                color = Color.White.copy(alpha = 0.85f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = (fontSize * 0.62f).sp,
                 fontWeight = FontWeight.Normal,
                 textAlign = TextAlign.Center,
-                lineHeight = (fontSize * 0.82f).sp,
+                lineHeight = (fontSize * 0.85f).sp,
                 modifier = Modifier.padding(horizontal = 8.dp),
             )
         }
@@ -919,13 +890,20 @@ private fun SyncedLine(
 @Composable
 private fun PlainBody(text: String) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 40.dp),
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(text, color = Color.White.copy(alpha = 0.92f),
-            fontSize = 18.sp, lineHeight = 26.sp, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(60.dp))
+        Text(
+            text,
+            color = MaterialTheme.colorScheme.onBackground,
+            fontSize = 18.sp,
+            lineHeight = 28.sp,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(48.dp))
     }
 }
 
@@ -935,21 +913,30 @@ private fun NotFoundBody(
     onPaste: () -> Unit,
     onGoogle: () -> Unit,
 ) {
+    val s = LocalStrings.current
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Lyrics not found.", color = Color.White.copy(alpha = 0.75f))
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 24.dp),
+        ) {
+            Text(
+                s.lyricsNotFoundTitle,
+                color = MaterialTheme.colorScheme.onBackground,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
             Spacer(Modifier.height(6.dp))
             Text(
-                "Edit tags, paste lyrics, or search Google.",
-                color = Color.White.copy(alpha = 0.5f),
+                s.lyricsNotFoundHint,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(18.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ChipButton("Edit", onEdit)
-                ChipButton("Paste", onPaste)
-                ChipButton("Google", onGoogle)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ChipButton(s.lyricsEditBtn, onEdit)
+                ChipButton(s.lyricsPasteShort, onPaste)
+                ChipButton(s.lyricsGoogleBtn, onGoogle)
             }
         }
     }
@@ -957,51 +944,63 @@ private fun NotFoundBody(
 
 @Composable
 private fun PasteSheetBody(onCancel: () -> Unit, onSave: (String) -> Unit) {
+    val s = LocalStrings.current
     var text by remember { mutableStateOf("") }
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedTextColor = Color.White, unfocusedTextColor = Color.White,
-        focusedBorderColor = Color.White.copy(alpha = 0.65f),
-        unfocusedBorderColor = Color.White.copy(alpha = 0.3f),
-        focusedLabelColor = Color.White,
-        unfocusedLabelColor = Color.White.copy(alpha = 0.55f),
-        cursorColor = Color.White,
-    )
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 24.dp),
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("Paste lyrics", color = Color.White, style = MaterialTheme.typography.titleLarge)
+        Text(
+            s.lyricsPasteTitle,
+            color = MaterialTheme.colorScheme.onBackground,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+        )
         Spacer(Modifier.height(6.dp))
         Text(
-            "Stored locally. Does not modify the audio file.",
-            color = Color.White.copy(alpha = 0.55f),
+            s.lyricsPasteNote,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(16.dp))
         OutlinedTextField(
-            value = text, onValueChange = { text = it },
-            label = { Text("Lyrics text") }, minLines = 8, maxLines = 20,
-            modifier = Modifier.fillMaxWidth(), colors = fieldColors,
+            value = text,
+            onValueChange = { text = it },
+            label = { Text(s.lyricsTextLabel) },
+            minLines = 8,
+            maxLines = 20,
+            modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Surface(shape = RoundedCornerShape(20.dp),
-                color = Color.White.copy(alpha = 0.10f),
-                modifier = Modifier.clickable(onClick = onCancel)) {
-                Text("Cancel", color = Color.White,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp))
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.clickable(onClick = onCancel),
+            ) {
+                Text(
+                    s.cancelLabel,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+                )
             }
-            Surface(shape = RoundedCornerShape(20.dp),
-                color = if (text.isNotBlank()) Color.White.copy(alpha = 0.22f)
-                        else Color.White.copy(alpha = 0.08f),
-                modifier = Modifier.clickable(enabled = text.isNotBlank()) { onSave(text) }) {
-                Text("Save",
-                    color = if (text.isNotBlank()) Color.White
-                            else Color.White.copy(alpha = 0.4f),
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = if (text.isNotBlank()) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.clickable(enabled = text.isNotBlank()) { onSave(text) },
+            ) {
+                Text(
+                    s.lyricsSaveBtn,
+                    color = if (text.isNotBlank()) MaterialTheme.colorScheme.onPrimary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 28.dp, vertical = 10.dp),
-                    fontWeight = FontWeight.Bold)
+                    fontWeight = FontWeight.Bold,
+                )
             }
         }
     }
@@ -1009,15 +1008,19 @@ private fun PasteSheetBody(onCancel: () -> Unit, onSave: (String) -> Unit) {
 
 @Composable
 private fun ErrorBody(msg: String, onRetry: () -> Unit, onEdit: () -> Unit) {
+    val s = LocalStrings.current
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Error: $msg", color = Color.White.copy(alpha = 0.7f),
+            Text(
+                "${s.lyricsErrorPrefix}$msg",
+                color = MaterialTheme.colorScheme.error,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 24.dp))
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ChipButton("Retry", onRetry)
-                ChipButton("Edit tags", onEdit)
+                ChipButton(s.lyricsRetryBtn, onRetry)
+                ChipButton(s.lyricsEditBtn, onEdit)
             }
         }
     }
@@ -1025,99 +1028,135 @@ private fun ErrorBody(msg: String, onRetry: () -> Unit, onEdit: () -> Unit) {
 
 @Composable
 private fun ChipButton(label: String, onClick: () -> Unit) {
-    Surface(shape = RoundedCornerShape(20.dp),
-        color = Color.White.copy(alpha = 0.12f),
-        modifier = Modifier.clickable(onClick = onClick)) {
-        Text(label, color = Color.White,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Text(
+            label,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+        )
     }
 }
 
 @Composable
-private fun GlassControls(
+private fun LyricsControlsBar(
     controller: MediaController,
     positionMs: Long,
     durationMs: Long,
     playing: Boolean,
 ) {
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
-        shape = RoundedCornerShape(30.dp),
-        color = Color.White.copy(alpha = 0.08f),
-        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        tonalElevation = 2.dp,
     ) {
-        Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(formatMs(positionMs), color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
+                Text(formatMs(positionMs), color = muted, fontSize = 11.sp)
                 Slider(
                     value = if (durationMs > 0)
                         (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f,
                     onValueChange = { if (durationMs > 0) controller.seekTo((it * durationMs).toLong()) },
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                     colors = SliderDefaults.colors(
-                        thumbColor = Color.White, activeTrackColor = Color.White,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.2f),
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                        inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant,
                     ),
                 )
-                Text(formatMs(durationMs), color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
+                Text(formatMs(durationMs), color = muted, fontSize = 11.sp)
             }
-            Spacer(Modifier.height(6.dp))
-            Row(Modifier.fillMaxWidth(),
+            Spacer(Modifier.height(4.dp))
+            Row(
+                Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = {
-                    runCatching { runCatching { runCatching { controller.seekToPreviousMediaItem() } } }
-                        .onFailure { /* corrupt file — controls will recover on next valid track */ }
-                }, enabled = controller.hasPreviousMediaItem()) {
-                    Icon(painterResource(R.drawable.ic_skip_previous), "Previous",
-                        tint = Color.White.copy(alpha =
-                            if (controller.hasPreviousMediaItem()) 1f else 0.3f),
-                        modifier = Modifier.size(34.dp))
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = { runCatching { controller.seekToPreviousMediaItem() } },
+                    enabled = controller.hasPreviousMediaItem(),
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_skip_previous),
+                        "Previous",
+                        tint = onSurface.copy(alpha = if (controller.hasPreviousMediaItem()) 1f else 0.3f),
+                        modifier = Modifier.size(30.dp),
+                    )
                 }
-                IconButton(onClick = {
-                    runCatching {
-                        val newPos = (controller.currentPosition - 15_000L).coerceAtLeast(0L)
-                        controller.seekTo(newPos)
-                    }
-                }) {
+                IconButton(
+                    onClick = {
+                        runCatching {
+                            val newPos = (controller.currentPosition - 15_000L).coerceAtLeast(0L)
+                            controller.seekTo(newPos)
+                        }
+                    },
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(painterResource(R.drawable.ic_replay), "Rewind 15s",
-                            tint = Color.White, modifier = Modifier.size(28.dp))
-                        Text("15", color = Color.White, fontSize = 9.sp,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                        Icon(
+                            painterResource(R.drawable.ic_replay),
+                            "Rewind 15s",
+                            tint = onSurface,
+                            modifier = Modifier.size(26.dp),
+                        )
+                        Text("15", color = onSurface, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-                Box(Modifier.size(64.dp).clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = 0.16f))
+                Box(
+                    Modifier
+                        .size(58.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.primary)
                         .clickable { if (playing) controller.pause() else controller.play() },
-                    contentAlignment = Alignment.Center) {
-                    Icon(painterResource(
-                            if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow),
                         if (playing) "Pause" else "Play",
-                        tint = Color.White, modifier = Modifier.size(38.dp))
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(34.dp),
+                    )
                 }
-                IconButton(onClick = {
-                    runCatching {
-                        val raw = controller.currentPosition + 30_000L
-                        val newPos = if (durationMs > 0) raw.coerceAtMost(durationMs) else raw
-                        controller.seekTo(newPos)
-                    }
-                }) {
+                IconButton(
+                    onClick = {
+                        runCatching {
+                            val raw = controller.currentPosition + 30_000L
+                            val newPos = if (durationMs > 0) raw.coerceAtMost(durationMs) else raw
+                            controller.seekTo(newPos)
+                        }
+                    },
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(painterResource(R.drawable.ic_forward), "Forward 30s",
-                            tint = Color.White, modifier = Modifier.size(28.dp))
-                        Text("30", color = Color.White, fontSize = 9.sp,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                        Icon(
+                            painterResource(R.drawable.ic_forward),
+                            "Forward 30s",
+                            tint = onSurface,
+                            modifier = Modifier.size(26.dp),
+                        )
+                        Text("30", color = onSurface, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-                IconButton(onClick = {
-                    runCatching { runCatching { runCatching { controller.seekToNextMediaItem() } } }
-                        .onFailure { /* corrupt file — see PR-51 */ }
-                }, enabled = controller.hasNextMediaItem()) {
-                    Icon(painterResource(R.drawable.ic_skip_next), "Next",
-                        tint = Color.White.copy(alpha =
-                            if (controller.hasNextMediaItem()) 1f else 0.3f),
-                        modifier = Modifier.size(34.dp))
+                IconButton(
+                    onClick = { runCatching { controller.seekToNextMediaItem() } },
+                    enabled = controller.hasNextMediaItem(),
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_skip_next),
+                        "Next",
+                        tint = onSurface.copy(alpha = if (controller.hasNextMediaItem()) 1f else 0.3f),
+                        modifier = Modifier.size(30.dp),
+                    )
                 }
             }
         }
@@ -1131,16 +1170,19 @@ private fun DisplaySettingsSheet(
     onChange: (DisplayPrefs) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val s = LocalStrings.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
-            Text("Subtitle size", style = MaterialTheme.typography.titleMedium)
+            Text(s.lyricsSettingsSize, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
-            Text("Inactive: ${prefs.fontSize}sp  •  Active: ${prefs.activeFontSize}sp",
+            Text(
+                s.lyricsSettingsSizeDesc(prefs.fontSize, prefs.activeFontSize),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Slider(
                 value = prefs.fontSize.toFloat(),
                 onValueChange = { onChange(prefs.copy(fontSize = it.toInt().coerceIn(14, 40))) },
@@ -1151,58 +1193,59 @@ private fun DisplaySettingsSheet(
                 onValueChange = { onChange(prefs.copy(activeFontSize = it.toInt().coerceIn(20, 64))) },
                 valueRange = 20f..64f,
             )
-            Spacer(Modifier.height(16.dp))
-            Text("Active color", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(14.dp))
+            Text(s.lyricsSettingsActiveColor, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                // Expanded palette for user freedom
-                listOf(
-                    0xFFFFFDF8L, // White
-                    0xFFF2DCEBL, // Pink
-                    0xFF7928F5L, // Violet
-                    0xFF2196F3L, // Blue
-                    0xFF4CAF50L, // Green
-                    0xFFFFC107L, // Yellow/Amber
-                    0xFFFF5722L, // Orange
-                    0xFFE91E63L, // Magenta
-                    0xFF00BCD4L, // Cyan
-                    0xFF9C27B0L, // Purple
-                    0xFF8BC34AL, // Light Green
-                    0xFF607D8BL, // Blue Grey
-                ).forEach { argb ->
-                    Box(Modifier.size(34.dp).clip(RoundedCornerShape(50))
-                            .background(Color(argb))
-                            .clickable { onChange(prefs.copy(colorActive = argb)) })
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(
+                    listOf(
+                        0xFFFFFDF8L,
+                        0xFFF2DCEBL,
+                        0xFF7928F5L,
+                        0xFF2196F3L,
+                        0xFF4CAF50L,
+                        0xFFFFC107L,
+                        0xFFFF5722L,
+                        0xFFE91E63L,
+                        0xFF00BCD4L,
+                        0xFF9C27B0L,
+                        0xFF8BC34AL,
+                        0xFF607D8BL,
+                    )
+                ) { argb ->
+                    val swatchColor = if (argb == 0xFFFFFDF8L) MaterialTheme.colorScheme.primary else Color(argb)
+                    Box(
+                        Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(swatchColor)
+                            .clickable { onChange(prefs.copy(colorActive = argb)) },
+                    )
                 }
             }
-            Spacer(Modifier.height(20.dp))
-            // PR-L47: translation toggle + target language chips
+            Spacer(Modifier.height(18.dp))
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Show translation",
-                        style = MaterialTheme.typography.titleMedium)
+                    Text(s.lyricsSettingsTranslate, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Online (Google Translate, free, no key)",
+                        s.lyricsSettingsTranslateHint,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                androidx.compose.material3.Switch(
+                Switch(
                     checked = prefs.showTranslation,
                     onCheckedChange = { onChange(prefs.copy(showTranslation = it)) },
                 )
             }
             if (prefs.showTranslation) {
                 Spacer(Modifier.height(8.dp))
-                Text("Target language",
-                    style = MaterialTheme.typography.labelLarge)
+                Text(s.lyricsSettingsTargetLang, style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(6.dp))
-                androidx.compose.foundation.lazy.LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(
                         listOf(
                             "fa" to "فارسی", "en" to "English",
@@ -1223,9 +1266,7 @@ private fun DisplaySettingsSheet(
                         ) {
                             Text(
                                 label,
-                                modifier = Modifier.padding(
-                                    horizontal = 14.dp, vertical = 6.dp,
-                                ),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                                 style = MaterialTheme.typography.labelMedium,
                             )
                         }

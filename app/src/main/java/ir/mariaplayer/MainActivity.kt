@@ -6,14 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color as AndroidColor
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -23,6 +18,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -33,8 +31,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -59,10 +55,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -71,6 +66,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -81,7 +77,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -99,22 +94,19 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.session.MediaController
-import ir.mariaplayer.audio.FitVibe
-import ir.mariaplayer.audio.FlowMode
 import ir.mariaplayer.data.Collection
 import ir.mariaplayer.data.CollectionRepository
 import ir.mariaplayer.data.CollectionRule
+import ir.mariaplayer.data.ListDisplayPrefs
 import ir.mariaplayer.data.SortMode
 import ir.mariaplayer.data.Track
 import ir.mariaplayer.i18n.AppLanguage
@@ -130,14 +122,15 @@ import ir.mariaplayer.ui.AboutDialog
 import ir.mariaplayer.ui.AddToPlaylistSheet
 import ir.mariaplayer.ui.CollectionBar
 import ir.mariaplayer.ui.CollectionRuleEditor
+import ir.mariaplayer.ui.GlassCard
 import ir.mariaplayer.ui.GlassTrackRow
 import ir.mariaplayer.ui.LyricsDisplayScreen
+import ir.mariaplayer.ui.ManageTabsDialog
 import ir.mariaplayer.ui.MariaPlayerTheme
 import ir.mariaplayer.ui.PermissionScreen
 import ir.mariaplayer.ui.SelfTestScreen
 import kotlinx.coroutines.launch
 import java.util.Locale
-import kotlin.math.sqrt
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MariaViewModel by viewModels()
@@ -162,7 +155,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-            MariaPlayerTheme(darkTheme = isDark, dynamicAccent = uiState.accentColor) {
+            MariaPlayerTheme(darkTheme = isDark) {
                 CompositionLocalProvider(
                     LocalStrings provides uiState.strings,
                     LocalLayoutDirection provides if (uiState.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
@@ -180,7 +173,6 @@ private fun AppRoot(
     uiState: MariaUiState,
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val s = LocalStrings.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -204,82 +196,6 @@ private fun AppRoot(
     }
     LaunchedEffect(controller, uiState.tracks) {
         viewModel.seedInitialQueueWhenTracksReady(controller)
-    }
-
-    // Lifecycle-aware Shake-to-Skip sensor listener (requires 0 runtime permissions)
-    val latestStrings by rememberUpdatedState(s)
-    DisposableEffect(uiState.shakeToSkipEnabled, lifecycleOwner) {
-        if (!uiState.shakeToSkipEnabled) {
-            onDispose { }
-        } else {
-            val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-            val accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-            val gravity = FloatArray(3)
-            var initialized = false
-            var lastShakeMs = 0L
-
-            val sensorListener = object : SensorEventListener {
-                override fun onSensorChanged(event: SensorEvent) {
-                    if (!initialized) {
-                        gravity[0] = event.values[0]
-                        gravity[1] = event.values[1]
-                        gravity[2] = event.values[2]
-                        initialized = true
-                        return
-                    }
-                    val alpha = 0.8f
-                    gravity[0] = alpha * gravity[0] + (1f - alpha) * event.values[0]
-                    gravity[1] = alpha * gravity[1] + (1f - alpha) * event.values[1]
-                    gravity[2] = alpha * gravity[2] + (1f - alpha) * event.values[2]
-                    val lx = event.values[0] - gravity[0]
-                    val ly = event.values[1] - gravity[1]
-                    val lz = event.values[2] - gravity[2]
-                    val linearMag = sqrt(lx * lx + ly * ly + lz * lz)
-                    if (linearMag > 16.5f) {
-                        val now = SystemClock.elapsedRealtime()
-                        val snap = viewModel.playbackRepository.state.value
-                        if (now - lastShakeMs > 1_800L && snap.isPlaying && snap.hasNext) {
-                            lastShakeMs = now
-                            viewModel.playbackRepository.skipNext()
-                            Toast.makeText(
-                                context,
-                                latestStrings.shakeSkippedToast,
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    }
-                }
-
-                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
-            }
-
-            fun register() {
-                if (accel != null) {
-                    initialized = false
-                    sensorManager.registerListener(sensorListener, accel, SensorManager.SENSOR_DELAY_UI)
-                }
-            }
-
-            fun unregister() {
-                sensorManager?.unregisterListener(sensorListener)
-            }
-
-            val observer = LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_RESUME -> register()
-                    Lifecycle.Event.ON_PAUSE -> unregister()
-                    else -> Unit
-                }
-            }
-            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                register()
-            }
-            lifecycleOwner.lifecycle.addObserver(observer)
-            onDispose {
-                lifecycleOwner.lifecycle.removeObserver(observer)
-                unregister()
-            }
-        }
     }
 
     DisposableEffect(Unit) {
@@ -310,12 +226,14 @@ private fun AppRoot(
     var pendingTrackForPlaylist by remember { mutableStateOf<Track?>(null) }
     var showNewCollectionDialog by remember { mutableStateOf(false) }
     var collectionToEdit by remember { mutableStateOf<Collection?>(null) }
-    var showFitToTimeDialog by remember { mutableStateOf(false) }
+    var showManageTabsDialog by remember { mutableStateOf(false) }
+    var showDisplayOptionsDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.playback.trackId, uiState.visibleTracks) {
         val tid = uiState.playback.trackId ?: return@LaunchedEffect
         if (lastAutoScrolledTid == tid) return@LaunchedEffect
+        if (uiState.folderViewEnabled && uiState.openFolderName == null) return@LaunchedEffect
         val list = uiState.visibleTracks ?: return@LaunchedEffect
         val idx = list.indexOfFirst { it.id == tid }
         if (idx < 0) return@LaunchedEffect
@@ -351,8 +269,6 @@ private fun AppRoot(
                 viewModel.createCollection(label, rule, exclude)
                 showNewCollectionDialog = false
             },
-            audioProfiles = uiState.audioProfiles,
-            onRequestAnalyze = { viewModel.startAudioAnalysis(forceRescan = false) },
         )
     }
 
@@ -375,20 +291,30 @@ private fun AppRoot(
                     collectionToEdit = null
                 }
             } else null,
-            audioProfiles = uiState.audioProfiles,
-            onRequestAnalyze = { viewModel.startAudioAnalysis(forceRescan = false) },
+            pinnedCount = coll.pinnedTrackIds.size,
+            excludedCount = coll.excludedTrackIds.size,
+            onResetOverrides = {
+                viewModel.clearCollectionOverrides(coll.id)
+                collectionToEdit = coll.copy(pinnedTrackIds = emptySet(), excludedTrackIds = emptySet())
+            },
         )
     }
 
-    if (showFitToTimeDialog) {
-        FitToTimeDialog(
-            onDismiss = { showFitToTimeDialog = false },
-            onStartMix = { mins, vibe ->
-                showFitToTimeDialog = false
-                val (count, totalMins) = viewModel.launchFitToTimeMix(mins, vibe)
-                val msg = if (count > 0) s.fitMixToast(count, totalMins) else s.noMatchingTracks
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-            },
+    if (showManageTabsDialog) {
+        ManageTabsDialog(
+            collections = uiState.collections,
+            onReorder = { viewModel.reorderCollections(it) },
+            onEditCollection = { collectionToEdit = it },
+            onAddCollection = { showNewCollectionDialog = true },
+            onDismiss = { showManageTabsDialog = false },
+        )
+    }
+
+    if (showDisplayOptionsDialog) {
+        ListDisplayOptionsDialog(
+            prefs = uiState.listDisplayPrefs,
+            onChange = { viewModel.setListDisplayPrefs(it) },
+            onDismiss = { showDisplayOptionsDialog = false },
         )
     }
 
@@ -412,6 +338,7 @@ private fun AppRoot(
                 onLyricsClick = {
                     lyricsFromNowPlaying = true
                     showNowPlaying = false
+                    viewModel.dismissLyricsAlert()
                     screen = "lyrics_display"
                 },
                 allTracks = uiState.tracks,
@@ -422,20 +349,11 @@ private fun AppRoot(
                     Toast.makeText(context, s.movedToTrashToast(t.title), Toast.LENGTH_SHORT).show()
                     showNowPlaying = false
                 },
-                activeProfile = uiState.activeProfile,
                 activeArt = uiState.activeArt,
                 bookmarks = activeId?.let { uiState.bookmarks[it] }.orEmpty(),
                 onAddBookmark = { tid, pos, lbl -> viewModel.addBookmark(tid, pos, lbl) },
                 onRemoveBookmark = { tid, bid -> viewModel.removeBookmark(tid, bid) },
                 onAddToPlaylist = { t -> pendingTrackForPlaylist = t },
-                onSimilarRadioClick = {
-                    viewModel.applySmartFlow(FlowMode.SIMILAR_VIBE)
-                    Toast.makeText(
-                        context,
-                        s.flowAppliedToast(FlowMode.SIMILAR_VIBE.shortLabel(s)),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                },
             )
         } else {
             when (screen) {
@@ -456,36 +374,36 @@ private fun AppRoot(
                     controller = controller,
                     snackbarHostState = snackbarHostState,
                     onSortChange = { viewModel.setSortMode(it) },
+                    onToggleSortDirection = { viewModel.toggleSortDirection() },
                     onQueryChange = { viewModel.setQuery(it) },
-                    onFolderFilterChange = { viewModel.setFolderFilter(it) },
+                    onToggleFolderView = { viewModel.setFolderView(it) },
+                    onOpenFolder = { viewModel.openFolder(it) },
+                    onPlayAllVisible = { viewModel.playAllVisible() },
                     onToggleFavorite = { viewModel.toggleFavorite(it) },
                     onShuffleClick = { viewModel.toggleShuffle() },
                     onTrackClick = { viewModel.onTrackClick(it) },
-                    onHookPreview = { viewModel.onPreviewHook(it) },
-                    onTrackLongClickAddPlaylist = { pendingTrackForPlaylist = it },
-                    onApplyFlow = { mode ->
-                        if (mode == null) {
-                            viewModel.playbackRepository.clearSmartFlowMode()
-                        } else {
-                            viewModel.applySmartFlow(mode)
-                            Toast.makeText(
-                                context,
-                                s.flowAppliedToast(mode.shortLabel(s)),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    },
-                    onOpenFitToTime = { showFitToTimeDialog = true },
+                    onOpenDisplayOptions = { showDisplayOptionsDialog = true },
+                    onOpenManageTabs = { showManageTabsDialog = true },
                     onOpenLanguagePicker = { showLanguageDialog = true },
-                    onToggleSkipIntro = { viewModel.setSkipIntro(it) },
-                    onToggleShakeToSkip = { viewModel.setShakeToSkip(it) },
-                    onStartAnalysis = { force -> viewModel.startAudioAnalysis(force) },
-                    onLyricsClick = { screen = "lyrics_display" },
+                    onLyricsClick = {
+                        viewModel.dismissLyricsAlert()
+                        screen = "lyrics_display"
+                    },
+                    onDismissLyricsAlert = { viewModel.dismissLyricsAlert() },
                     onSelfTestClick = { screen = "selftest" },
                     onNowPlayingExpand = { showNowPlaying = true },
                     onSelectCollection = { viewModel.selectCollection(it.id) },
                     onAddCollection = { showNewCollectionDialog = true },
                     onEditCollection = { collectionToEdit = it },
+                    onRemoveFromCollection = { collId, ids ->
+                        val tabName = uiState.collections.firstOrNull { it.id == collId }?.label.orEmpty()
+                        viewModel.removeTracksFromCollection(collId, ids)
+                        Toast.makeText(
+                            context,
+                            s.removedFromListToast(ids.size, tabName),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
                     onDeleteRequest = { t ->
                         viewModel.trashTrack(t.id)
                         scope.launch {
@@ -532,66 +450,68 @@ private fun AppRoot(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FitToTimeDialog(
+private fun ListDisplayOptionsDialog(
+    prefs: ListDisplayPrefs,
+    onChange: (ListDisplayPrefs) -> Unit,
     onDismiss: () -> Unit,
-    onStartMix: (Int, FitVibe) -> Unit,
 ) {
     val s = LocalStrings.current
-    var selectedMinutes by remember { mutableIntStateOf(25) }
-    var selectedVibe by remember { mutableStateOf(FitVibe.BALANCED) }
-
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(s.fitToTimeTitle, fontWeight = FontWeight.Bold) },
+        title = { Text(s.displayOptionsTitle, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    s.fitToTimeSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf(15, 25, 40, 60).forEach { mins ->
-                        FilterChip(
-                            selected = selectedMinutes == mins,
-                            onClick = { selectedMinutes = mins },
-                            label = { Text(s.fitMinutesLabel(mins)) },
-                        )
-                    }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                DisplayToggleRow(s.displayAlbumArt, prefs.showAlbumArt) {
+                    onChange(prefs.copy(showAlbumArt = it))
                 }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    val vibes = listOf(
-                        FitVibe.BALANCED to s.vibeBalanced,
-                        FitVibe.WORKOUT to s.vibeWorkout,
-                        FitVibe.CHILL to s.vibeChill,
-                    )
-                    vibes.forEach { (vibe, label) ->
-                        FilterChip(
-                            selected = selectedVibe == vibe,
-                            onClick = { selectedVibe = vibe },
-                            label = { Text(label) },
-                        )
-                    }
+                DisplayToggleRow(s.displayArtist, prefs.showArtist) {
+                    onChange(prefs.copy(showArtist = it))
+                }
+                DisplayToggleRow(s.displayAlbum, prefs.showAlbum) {
+                    onChange(prefs.copy(showAlbum = it))
+                }
+                DisplayToggleRow(s.displayFolder, prefs.showFolder) {
+                    onChange(prefs.copy(showFolder = it))
+                }
+                DisplayToggleRow(s.displayDuration, prefs.showDuration) {
+                    onChange(prefs.copy(showDuration = it))
+                }
+                DisplayToggleRow(s.displayFilename, prefs.showFilename) {
+                    onChange(prefs.copy(showFilename = it))
+                }
+                DisplayToggleRow(s.displaySize, prefs.showSize) {
+                    onChange(prefs.copy(showSize = it))
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onStartMix(selectedMinutes, selectedVibe) }) {
-                Text(s.startMixLabel, fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(s.cancelLabel) }
+            TextButton(onClick = onDismiss) { Text(s.closeLabel) }
         },
     )
+}
+
+@Composable
+private fun DisplayToggleRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
 }
 
 @Composable
@@ -643,25 +563,25 @@ private fun LibraryScreen(
     controller: MediaController?,
     snackbarHostState: SnackbarHostState,
     onSortChange: (SortMode) -> Unit,
+    onToggleSortDirection: () -> Unit,
     onQueryChange: (String) -> Unit,
-    onFolderFilterChange: (String) -> Unit,
+    onToggleFolderView: (Boolean) -> Unit,
+    onOpenFolder: (String?) -> Unit,
+    onPlayAllVisible: () -> Unit,
     onToggleFavorite: (Long) -> Unit,
     onShuffleClick: () -> Unit,
     onTrackClick: (Track) -> Unit,
-    onHookPreview: (Track) -> Unit,
-    onTrackLongClickAddPlaylist: (Track) -> Unit,
-    onApplyFlow: (FlowMode?) -> Unit,
-    onOpenFitToTime: () -> Unit,
+    onOpenDisplayOptions: () -> Unit,
+    onOpenManageTabs: () -> Unit,
     onOpenLanguagePicker: () -> Unit,
-    onToggleSkipIntro: (Boolean) -> Unit,
-    onToggleShakeToSkip: (Boolean) -> Unit,
-    onStartAnalysis: (Boolean) -> Unit,
     onLyricsClick: () -> Unit,
+    onDismissLyricsAlert: () -> Unit,
     onSelfTestClick: () -> Unit,
     onNowPlayingExpand: () -> Unit,
     onSelectCollection: (Collection) -> Unit,
     onAddCollection: () -> Unit,
     onEditCollection: (Collection) -> Unit,
+    onRemoveFromCollection: (String, Set<Long>) -> Unit,
     onDeleteRequest: (Track) -> Unit,
     onPermanentDeleteRequest: (Track) -> Unit,
     onRestoreRequest: (Track) -> Unit,
@@ -671,8 +591,6 @@ private fun LibraryScreen(
 ) {
     val s = LocalStrings.current
     var sortMenuOpen by remember { mutableStateOf(false) }
-    var folderMenuOpen by remember { mutableStateOf(false) }
-    var flowMenuOpen by remember { mutableStateOf(false) }
     var toolsMenuOpen by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -686,6 +604,8 @@ private fun LibraryScreen(
     val scope = rememberCoroutineScope()
     val visible = uiState.visibleTracks
     val isTrashTab = uiState.selectedCollectionId == CollectionRepository.TRASH_ID
+    val canRemoveFromTab = uiState.selectedCollectionId != CollectionRepository.ALL_ID &&
+        uiState.selectedCollectionId != CollectionRepository.TRASH_ID
 
     if (showEmptyTrashDialog) {
         AlertDialog(
@@ -756,6 +676,10 @@ private fun LibraryScreen(
         selectedIds = emptySet()
     }
 
+    BackHandler(enabled = uiState.folderViewEnabled && uiState.openFolderName != null) {
+        onOpenFolder(null)
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -763,7 +687,7 @@ private fun LibraryScreen(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                         Color.Transparent,
                         Color.Transparent,
                     )
@@ -801,6 +725,22 @@ private fun LibraryScreen(
                             }
                         },
                         actions = {
+                            if (canRemoveFromTab && selectedIds.isNotEmpty()) {
+                                TextButton(
+                                    onClick = {
+                                        onRemoveFromCollection(uiState.selectedCollectionId, selectedIds)
+                                        selectionMode = false
+                                        selectedIds = emptySet()
+                                    },
+                                    modifier = Modifier.testTag("selection_remove_from_tab"),
+                                ) {
+                                    Text(
+                                        s.removeFromListAction,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
                             IconButton(onClick = { showBulkDeleteDialog = true }) {
                                 Icon(
                                     painterResource(R.drawable.ic_delete),
@@ -847,10 +787,13 @@ private fun LibraryScreen(
                         ),
                         navigationIcon = {
                             if (searchActive) {
-                                IconButton(onClick = {
-                                    searchActive = false
-                                    onQueryChange("")
-                                }) {
+                                IconButton(
+                                    onClick = {
+                                        searchActive = false
+                                        onQueryChange("")
+                                    },
+                                    modifier = Modifier.testTag("close_search_button"),
+                                ) {
                                     Icon(
                                         painterResource(R.drawable.ic_close),
                                         s.closeSearchDesc,
@@ -858,7 +801,10 @@ private fun LibraryScreen(
                                     )
                                 }
                             } else {
-                                IconButton(onClick = { showAbout = true }) {
+                                IconButton(
+                                    onClick = { showAbout = true },
+                                    modifier = Modifier.testTag("about_logo_button"),
+                                ) {
                                     Image(
                                         painter = painterResource(R.drawable.ic_launcher_foreground),
                                         contentDescription = s.aboutMenu,
@@ -918,7 +864,8 @@ private fun LibraryScreen(
                                                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .focusRequester(searchFocusRequester),
+                                                    .focusRequester(searchFocusRequester)
+                                                    .testTag("search_input"),
                                             )
                                         }
                                         if (uiState.query.isNotEmpty()) {
@@ -945,12 +892,10 @@ private fun LibraryScreen(
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                     )
-                                    val total = visible?.size ?: 0
-                                    val analyzed = uiState.audioProfiles.size
-                                    val sub = if (uiState.analysisProgress.active) {
-                                        s.analyzingProgress(uiState.analysisProgress.done, uiState.analysisProgress.total)
+                                    val sub = if (uiState.folderViewEnabled && uiState.openFolderName == null) {
+                                        s.foldersHeader(uiState.folderItems.size)
                                     } else {
-                                        s.tracksCount(total, analyzed)
+                                        s.tracksCount(visible?.size ?: 0)
                                     }
                                     Text(
                                         sub,
@@ -963,209 +908,182 @@ private fun LibraryScreen(
                         },
                         actions = {
                             if (!searchActive) {
-                            val sz = Modifier.minimumInteractiveComponentSize().size(36.dp)
-                            val isz = Modifier.size(20.dp)
-                            Row(
-                                Modifier.horizontalScroll(rememberScrollState()),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (isTrashTab && !visible.isNullOrEmpty()) {
-                                    IconButton(onClick = onRestoreAll, modifier = sz) {
-                                        Icon(painterResource(R.drawable.ic_restore), s.undoLabel,
-                                            tint = MaterialTheme.colorScheme.primary, modifier = isz)
-                                    }
-                                    IconButton(onClick = { showEmptyTrashDialog = true }, modifier = sz) {
-                                        Icon(painterResource(R.drawable.ic_delete), s.emptyTrashAction,
-                                            tint = MaterialTheme.colorScheme.error, modifier = isz)
-                                    }
-                                }
-                                // Smart Flow DJ Pill
-                                Box {
-                                    val flowActive = uiState.playback.activeFlowMode != null
-                                    val flowBg = if (flowActive) {
-                                        MaterialTheme.colorScheme.secondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.82f)
-                                    }
-                                    val flowFg = if (flowActive) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = flowBg,
-                                        contentColor = flowFg,
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (flowActive) MaterialTheme.colorScheme.secondary
-                                            else MaterialTheme.colorScheme.outlineVariant,
-                                        ),
-                                        onClick = { flowMenuOpen = true },
-                                        modifier = Modifier.padding(end = 4.dp),
-                                    ) {
-                                        Text(
-                                            text = uiState.playback.activeFlowMode?.shortLabel(s) ?: s.flowChip,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = flowFg,
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                                        )
-                                    }
-                                    DropdownMenu(
-                                        expanded = flowMenuOpen,
-                                        onDismissRequest = { flowMenuOpen = false },
-                                    ) {
-                                        FlowMode.entries.forEach { mode ->
-                                            DropdownMenuItem(
-                                                text = { Text(mode.localizedLabel(s)) },
-                                                onClick = {
-                                                    onApplyFlow(mode)
-                                                    flowMenuOpen = false
-                                                },
+                                val sz = Modifier.minimumInteractiveComponentSize().size(38.dp)
+                                val isz = Modifier.size(20.dp)
+                                Row(
+                                    Modifier.horizontalScroll(rememberScrollState()),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (isTrashTab && !visible.isNullOrEmpty()) {
+                                        IconButton(onClick = onRestoreAll, modifier = sz) {
+                                            Icon(
+                                                painterResource(R.drawable.ic_restore),
+                                                s.undoLabel,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = isz,
                                             )
                                         }
-                                        DropdownMenuItem(
-                                            text = { Text(s.fitToTimeMenu) },
-                                            onClick = {
-                                                flowMenuOpen = false
-                                                onOpenFitToTime()
-                                            },
-                                        )
-                                        if (uiState.playback.activeFlowMode != null) {
-                                            DropdownMenuItem(
-                                                text = { Text(s.flowClear) },
-                                                onClick = {
-                                                    onApplyFlow(null)
-                                                    flowMenuOpen = false
-                                                },
+                                        IconButton(onClick = { showEmptyTrashDialog = true }, modifier = sz) {
+                                            Icon(
+                                                painterResource(R.drawable.ic_delete),
+                                                s.emptyTrashAction,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = isz,
                                             )
                                         }
                                     }
-                                }
 
-                                IconButton(onClick = { searchActive = !searchActive }, modifier = sz) {
-                                    Icon(
-                                        painterResource(R.drawable.ic_search),
-                                        s.searchDesc,
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = isz,
-                                    )
-                                }
-
-                                Box {
-                                    IconButton(onClick = { sortMenuOpen = true }, modifier = sz) {
+                                    IconButton(
+                                        onClick = { searchActive = true },
+                                        modifier = sz.testTag("search_button"),
+                                    ) {
                                         Icon(
-                                            painterResource(R.drawable.ic_sort),
-                                            s.sortDesc,
+                                            painterResource(R.drawable.ic_search),
+                                            s.searchDesc,
                                             tint = MaterialTheme.colorScheme.onSurface,
                                             modifier = isz,
                                         )
                                     }
-                                    DropdownMenu(
-                                        expanded = sortMenuOpen,
-                                        onDismissRequest = { sortMenuOpen = false },
-                                        modifier = Modifier.heightIn(max = 400.dp),
-                                    ) {
-                                        SortMode.entries.forEach { m ->
+
+                                    Box {
+                                        IconButton(
+                                            onClick = { sortMenuOpen = true },
+                                            modifier = sz.testTag("sort_button"),
+                                        ) {
+                                            Icon(
+                                                painterResource(R.drawable.ic_sort),
+                                                s.sortDesc,
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = isz,
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = sortMenuOpen,
+                                            onDismissRequest = { sortMenuOpen = false },
+                                            modifier = Modifier.heightIn(max = 460.dp),
+                                        ) {
                                             DropdownMenuItem(
                                                 text = {
-                                                    Text((if (m == uiState.sortMode) "✓ " else "   ") + m.localizedLabel(s))
+                                                    val dirLabel = if (uiState.sortAscending) s.sortAscShort else s.sortDescShort
+                                                    Text(
+                                                        "$dirLabel · ${s.sortReverseLabel}",
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                    )
                                                 },
-                                                onClick = { onSortChange(m); sortMenuOpen = false },
+                                                onClick = {
+                                                    onToggleSortDirection()
+                                                    sortMenuOpen = false
+                                                },
                                             )
+                                            HorizontalDivider()
+                                            SortMode.entries.forEach { m ->
+                                                val isActive = m == uiState.sortMode
+                                                val mark = if (isActive) {
+                                                    if (uiState.sortAscending) "✓ ↑ " else "✓ ↓ "
+                                                } else "     "
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            mark + m.localizedLabel(s),
+                                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        onSortChange(m)
+                                                        sortMenuOpen = false
+                                                    },
+                                                )
+                                            }
                                         }
                                     }
-                                }
 
-                                Box {
-                                    IconButton(onClick = { folderMenuOpen = true }, modifier = sz) {
+                                    IconButton(
+                                        onClick = { onToggleFolderView(!uiState.folderViewEnabled) },
+                                        modifier = sz.testTag("folder_view_toggle"),
+                                    ) {
                                         Icon(
                                             painterResource(R.drawable.ic_folder),
-                                            contentDescription = s.folderFilterDesc,
-                                            tint = if (uiState.folderFilter.isNotEmpty())
+                                            contentDescription = s.folderViewToggleDesc,
+                                            tint = if (uiState.folderViewEnabled) {
                                                 MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurface,
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
                                             modifier = isz,
                                         )
                                     }
-                                    DropdownMenu(
-                                        expanded = folderMenuOpen,
-                                        onDismissRequest = { folderMenuOpen = false },
-                                        modifier = Modifier.heightIn(max = 400.dp),
+
+                                    IconButton(
+                                        onClick = onShuffleClick,
+                                        modifier = sz.testTag("shuffle_button"),
                                     ) {
-                                        DropdownMenuItem(
-                                            text = { Text(s.allFolders) },
-                                            onClick = { onFolderFilterChange(""); folderMenuOpen = false },
+                                        Icon(
+                                            painterResource(R.drawable.ic_shuffle),
+                                            contentDescription = s.shuffleDesc,
+                                            tint = if (uiState.playback.shuffleEnabled) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            modifier = isz,
                                         )
-                                        uiState.folders.forEach { f ->
+                                    }
+
+                                    Box {
+                                        IconButton(
+                                            onClick = { toolsMenuOpen = true },
+                                            modifier = sz.testTag("tools_button"),
+                                        ) {
+                                            Icon(
+                                                painterResource(R.drawable.ic_settings),
+                                                s.toolsDesc,
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = isz,
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = toolsMenuOpen,
+                                            onDismissRequest = { toolsMenuOpen = false },
+                                        ) {
                                             DropdownMenuItem(
-                                                text = { Text(f) },
-                                                onClick = { onFolderFilterChange(f); folderMenuOpen = false },
+                                                text = { Text(s.displayOptionsMenu) },
+                                                onClick = {
+                                                    toolsMenuOpen = false
+                                                    onOpenDisplayOptions()
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(s.manageTabsTitle) },
+                                                onClick = {
+                                                    toolsMenuOpen = false
+                                                    onOpenManageTabs()
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(s.languageMenu) },
+                                                onClick = {
+                                                    toolsMenuOpen = false
+                                                    onOpenLanguagePicker()
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(s.selfTestMenu) },
+                                                onClick = {
+                                                    onSelfTestClick()
+                                                    toolsMenuOpen = false
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(s.aboutMenu) },
+                                                onClick = {
+                                                    showAbout = true
+                                                    toolsMenuOpen = false
+                                                },
                                             )
                                         }
                                     }
                                 }
-
-                                IconButton(onClick = onShuffleClick, modifier = sz) {
-                                    Icon(
-                                        painterResource(R.drawable.ic_shuffle),
-                                        contentDescription = s.shuffleDesc,
-                                        tint = if (uiState.playback.shuffleEnabled)
-                                            MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurface,
-                                        modifier = isz,
-                                    )
-                                }
-
-                                Box {
-                                    IconButton(onClick = { toolsMenuOpen = true }, modifier = sz) {
-                                        Icon(
-                                            painterResource(R.drawable.ic_settings),
-                                            s.toolsDesc,
-                                            tint = MaterialTheme.colorScheme.onSurface,
-                                            modifier = isz,
-                                        )
-                                    }
-                                    DropdownMenu(
-                                        expanded = toolsMenuOpen,
-                                        onDismissRequest = { toolsMenuOpen = false },
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text(s.fitToTimeMenu) },
-                                            onClick = { toolsMenuOpen = false; onOpenFitToTime() },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(s.rescanRhythm) },
-                                            onClick = { onStartAnalysis(true); toolsMenuOpen = false },
-                                        )
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text((if (uiState.skipIntroEnabled) "✓ " else "   ") + s.skipIntroToggle)
-                                            },
-                                            onClick = { onToggleSkipIntro(!uiState.skipIntroEnabled); toolsMenuOpen = false },
-                                        )
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text((if (uiState.shakeToSkipEnabled) "✓ " else "   ") + s.shakeToSkipToggle)
-                                            },
-                                            onClick = { onToggleShakeToSkip(!uiState.shakeToSkipEnabled); toolsMenuOpen = false },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(s.languageMenu) },
-                                            onClick = { toolsMenuOpen = false; onOpenLanguagePicker() },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(s.selfTestMenu) },
-                                            onClick = { onSelfTestClick(); toolsMenuOpen = false },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(s.aboutMenu) },
-                                            onClick = { showAbout = true; toolsMenuOpen = false },
-                                        )
-                                    }
-                                }
-                            }
                             }
                         },
                     )
@@ -1177,7 +1095,6 @@ private fun LibraryScreen(
                     controller = controller,
                     onLyricsClick = onLyricsClick,
                     onExpand = onNowPlayingExpand,
-                    activeProfile = uiState.activeProfile,
                     activeArt = uiState.activeArt,
                 )
             },
@@ -1189,28 +1106,94 @@ private fun LibraryScreen(
                     .widthIn(max = 720.dp)
                     .align(Alignment.Center),
             ) {
-                if (uiState.analysisProgress.active) {
-                    val frac = if (uiState.analysisProgress.total > 0) {
-                        uiState.analysisProgress.done.toFloat() / uiState.analysisProgress.total
-                    } else 0f
-                    LinearProgressIndicator(
-                        progress = { frac.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp),
-                    )
-                }
-
                 CollectionBar(
                     collections = uiState.collections,
                     selectedId = uiState.selectedCollectionId,
                     onSelect = onSelectCollection,
                     onAdd = onAddCollection,
                     onLongPress = onEditCollection,
+                    onManageTabs = onOpenManageTabs,
                     counts = uiState.collectionCounts,
                 )
 
                 Box(Modifier.fillMaxWidth().weight(1f)) {
                     when {
                         uiState.scanning -> CenterText(s.scanningLibrary)
+                        uiState.folderViewEnabled && uiState.openFolderName == null -> {
+                            val folders = uiState.folderItems
+                            if (folders.isEmpty()) {
+                                val msg = if (uiState.query.isNotBlank()) {
+                                    s.noSearchResults(uiState.query)
+                                } else {
+                                    s.noMatchingTracks
+                                }
+                                CenterText(msg)
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(
+                                        start = 12.dp,
+                                        end = 12.dp,
+                                        top = 8.dp,
+                                        bottom = 18.dp,
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    items(folders, key = { it.name }) { folder ->
+                                        GlassCard(
+                                            onClick = { onOpenFolder(folder.name) },
+                                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                            modifier = Modifier.testTag("folder_row_${folder.name}"),
+                                        ) {
+                                            Row(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Box(
+                                                    Modifier
+                                                        .size(44.dp)
+                                                        .clip(MaterialTheme.shapes.medium)
+                                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(
+                                                        painterResource(R.drawable.ic_folder),
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.size(22.dp),
+                                                    )
+                                                }
+                                                Spacer(Modifier.width(12.dp))
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(
+                                                        folder.name,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        "${s.tracksUnit(folder.trackCount)} · ${formatDuration(folder.totalDurationMs)}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                                Icon(
+                                                    painterResource(R.drawable.ic_play_arrow),
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         visible.isNullOrEmpty() -> {
                             val isFavTab = uiState.selectedCollectionId == CollectionRepository.FAVORITES_ID
                             val msg = when {
@@ -1218,122 +1201,253 @@ private fun LibraryScreen(
                                 uiState.query.isNotBlank() -> s.noSearchResults(uiState.query)
                                 isFavTab -> s.noFavoritesYet
                                 isTrashTab -> s.trashEmpty
-                                uiState.folderFilter.isNotEmpty() -> s.noTracksInFolder(uiState.folderFilter)
+                                uiState.openFolderName != null -> s.noTracksInFolder(uiState.openFolderName)
                                 else -> s.noMatchingTracks
                             }
-                            CenterText(msg)
+                            Column(Modifier.fillMaxSize()) {
+                                if (uiState.folderViewEnabled && uiState.openFolderName != null) {
+                                    OpenFolderHeader(
+                                        folderName = uiState.openFolderName,
+                                        trackCount = 0,
+                                        onBack = { onOpenFolder(null) },
+                                        onPlayAll = onPlayAllVisible,
+                                    )
+                                }
+                                CenterText(msg)
+                            }
                         }
                         else -> {
-                            val sections = remember(visible, uiState.sortMode) {
-                                if (uiState.sortMode in setOf(
-                                        SortMode.RECENT, SortMode.DURATION, SortMode.BPM, SortMode.ENERGY
-                                    )
-                                ) {
-                                    emptyList()
-                                } else {
-                                    val keyOf: (Track) -> Char = when (uiState.sortMode) {
-                                        SortMode.TITLE -> { t -> t.title.firstOrNull()?.uppercaseChar() ?: '#' }
-                                        SortMode.ARTIST -> { t -> (t.artist ?: "").firstOrNull()?.uppercaseChar() ?: '#' }
-                                        SortMode.ALBUM -> { t -> (t.album ?: "").firstOrNull()?.uppercaseChar() ?: '#' }
-                                        else -> { _ -> '#' }
-                                    }
-                                    val firsts = LinkedHashMap<Char, Int>()
-                                    visible.forEachIndexed { idx, t ->
-                                        val c = keyOf(t)
-                                        if (!firsts.containsKey(c)) firsts[c] = idx
-                                    }
-                                    firsts.entries
-                                        .sortedWith(compareBy({ if (it.key == '#') 0 else 1 }, { it.key }))
-                                        .map { it.key.toString() to it.value }
-                                }
-                            }
-                            var bubbleLetter by remember { mutableStateOf<String?>(null) }
-
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(
-                                    start = 12.dp,
-                                    end = 16.dp,
-                                    top = 6.dp,
-                                    bottom = 18.dp,
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                items(visible, key = { it.id }) { t ->
-                                    val isActive = t.id == uiState.playback.trackId
-                                    GlassTrackRow(
-                                        title = t.title,
-                                        subtitle = listOfNotNull(
-                                            t.artist, t.album, t.folder,
-                                            formatDuration(t.durationMs),
-                                        ).joinToString(" · "),
-                                        isFavorite = t.id in uiState.favorites,
-                                        onFavClick = { onToggleFavorite(t.id) },
-                                        onDeleteClick = {
-                                            if (isTrashTab) onPermanentDeleteRequest(t) else onDeleteRequest(t)
-                                        },
-                                        deleteIsPermanent = isTrashTab,
-                                        restoreMode = isTrashTab,
-                                        onRestoreClick = { onRestoreRequest(t) },
-                                        onHookPreviewClick = { onHookPreview(t) },
-                                        onClick = {
-                                            if (selectionMode) {
-                                                val next = if (t.id in selectedIds) selectedIds - t.id else selectedIds + t.id
-                                                selectedIds = next
-                                                if (next.isEmpty()) selectionMode = false
-                                            } else {
-                                                onTrackClick(t)
-                                            }
-                                        },
-                                        onLongClick = {
-                                            if (!selectionMode) {
-                                                selectionMode = true
-                                                selectedIds = setOf(t.id)
-                                            } else {
-                                                val next = if (t.id in selectedIds) selectedIds - t.id else selectedIds + t.id
-                                                selectedIds = next
-                                                if (next.isEmpty()) selectionMode = false
-                                            }
-                                        },
-                                        isActive = isActive,
-                                        isPlaying = isActive && uiState.playback.isPlaying,
-                                        isSelected = t.id in selectedIds,
-                                        track = t,
-                                        profile = uiState.audioProfiles[t.id],
-                                        savedPositionMs = uiState.savedPositions[t.id] ?: 0L,
+                            Column(Modifier.fillMaxSize()) {
+                                if (uiState.folderViewEnabled && uiState.openFolderName != null) {
+                                    OpenFolderHeader(
+                                        folderName = uiState.openFolderName,
+                                        trackCount = visible.size,
+                                        onBack = { onOpenFolder(null) },
+                                        onPlayAll = onPlayAllVisible,
                                     )
                                 }
-                            }
 
-                            AlphabetIndex(
-                                sections = sections,
-                                onLetterSelected = { index -> scope.launch { listState.scrollToItem(index) } },
-                                onLetterChange = { bubbleLetter = it },
-                                modifier = Modifier.align(Alignment.CenterEnd),
-                            )
+                                Box(Modifier.fillMaxWidth().weight(1f)) {
+                                    val sections = remember(visible, uiState.sortMode) {
+                                        if (uiState.sortMode in setOf(
+                                                SortMode.RECENT, SortMode.DURATION, SortMode.SIZE
+                                            )
+                                        ) {
+                                            emptyList()
+                                        } else {
+                                            val keyOf: (Track) -> Char = when (uiState.sortMode) {
+                                                SortMode.TITLE -> { t -> t.title.firstOrNull()?.uppercaseChar() ?: '#' }
+                                                SortMode.ARTIST -> { t -> (t.artist ?: "").firstOrNull()?.uppercaseChar() ?: '#' }
+                                                SortMode.ALBUM -> { t -> (t.album ?: "").firstOrNull()?.uppercaseChar() ?: '#' }
+                                                SortMode.FILENAME -> { t -> t.filename.ifBlank { t.title }.firstOrNull()?.uppercaseChar() ?: '#' }
+                                                SortMode.FOLDER -> { t -> t.folder.firstOrNull()?.uppercaseChar() ?: '#' }
+                                                else -> { _ -> '#' }
+                                            }
+                                            val firsts = LinkedHashMap<Char, Int>()
+                                            visible.forEachIndexed { idx, t ->
+                                                val c = keyOf(t)
+                                                if (!firsts.containsKey(c)) firsts[c] = idx
+                                            }
+                                            firsts.entries
+                                                .sortedWith(compareBy({ if (it.key == '#') 0 else 1 }, { it.key }))
+                                                .map { it.key.toString() to it.value }
+                                        }
+                                    }
+                                    var bubbleLetter by remember { mutableStateOf<String?>(null) }
+                                    val disp = uiState.listDisplayPrefs
 
-                            bubbleLetter?.let { letter ->
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .size(72.dp)
-                                        .background(
-                                            MaterialTheme.colorScheme.primaryContainer,
-                                            CircleShape,
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(
+                                            start = 12.dp,
+                                            end = if (sections.isEmpty()) 12.dp else 20.dp,
+                                            top = 6.dp,
+                                            bottom = 18.dp,
                                         ),
-                                    contentAlignment = Alignment.Center,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        items(visible, key = { it.id }) { t ->
+                                            val isActive = t.id == uiState.playback.trackId
+                                            val subtitle = remember(t, disp) {
+                                                buildList {
+                                                    if (disp.showArtist && !t.artist.isNullOrBlank()) add(t.artist)
+                                                    if (disp.showAlbum && !t.album.isNullOrBlank()) add(t.album)
+                                                    if (disp.showFolder && t.folder.isNotBlank()) add(t.folder)
+                                                    if (disp.showFilename && t.filename.isNotBlank()) add(t.filename)
+                                                    if (disp.showDuration && t.durationMs > 0L) add(formatDuration(t.durationMs))
+                                                    if (disp.showSize && t.sizeBytes > 0L) add(formatFileSize(t.sizeBytes))
+                                                }.joinToString(" · ")
+                                            }
+                                            GlassTrackRow(
+                                                title = t.title,
+                                                subtitle = subtitle,
+                                                isFavorite = t.id in uiState.favorites,
+                                                onFavClick = { onToggleFavorite(t.id) },
+                                                onDeleteClick = {
+                                                    if (isTrashTab) onPermanentDeleteRequest(t) else onDeleteRequest(t)
+                                                },
+                                                deleteIsPermanent = isTrashTab,
+                                                restoreMode = isTrashTab,
+                                                onRestoreClick = { onRestoreRequest(t) },
+                                                onClick = {
+                                                    if (selectionMode) {
+                                                        val next = if (t.id in selectedIds) selectedIds - t.id else selectedIds + t.id
+                                                        selectedIds = next
+                                                        if (next.isEmpty()) selectionMode = false
+                                                    } else {
+                                                        onTrackClick(t)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    if (!selectionMode) {
+                                                        selectionMode = true
+                                                        selectedIds = setOf(t.id)
+                                                    } else {
+                                                        val next = if (t.id in selectedIds) selectedIds - t.id else selectedIds + t.id
+                                                        selectedIds = next
+                                                        if (next.isEmpty()) selectionMode = false
+                                                    }
+                                                },
+                                                isActive = isActive,
+                                                isPlaying = isActive && uiState.playback.isPlaying,
+                                                isSelected = t.id in selectedIds,
+                                                track = t,
+                                                showAlbumArt = disp.showAlbumArt,
+                                                savedPositionMs = uiState.savedPositions[t.id] ?: 0L,
+                                            )
+                                        }
+                                    }
+
+                                    AlphabetIndex(
+                                        sections = sections,
+                                        onLetterSelected = { index -> scope.launch { listState.scrollToItem(index) } },
+                                        onLetterChange = { bubbleLetter = it },
+                                        modifier = Modifier.align(Alignment.CenterEnd),
+                                    )
+
+                                    bubbleLetter?.let { letter ->
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.Center)
+                                                .size(72.dp)
+                                                .background(
+                                                    MaterialTheme.colorScheme.primaryContainer,
+                                                    CircleShape,
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                letter,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                fontSize = 32.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Subtle, non-intrusive fading corner pill when background lyrics probe finds lyrics
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = uiState.lyricsAlert != null,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 14.dp, bottom = 12.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.96f),
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                            ),
+                            shadowElevation = 6.dp,
+                            tonalElevation = 4.dp,
+                            onClick = onLyricsClick,
+                            modifier = Modifier.testTag("lyrics_found_pill"),
+                        ) {
+                            Row(
+                                Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.ic_lyrics),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    s.lyricsFoundPill,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                IconButton(
+                                    onClick = onDismissLyricsAlert,
+                                    modifier = Modifier.size(24.dp),
                                 ) {
-                                    Text(
-                                        letter,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        fontSize = 32.sp,
-                                        fontWeight = FontWeight.Bold,
+                                    Icon(
+                                        painterResource(R.drawable.ic_close),
+                                        contentDescription = s.closeLabel,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(14.dp),
                                     )
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpenFolderHeader(
+    folderName: String,
+    trackCount: Int,
+    onBack: () -> Unit,
+    onPlayAll: () -> Unit,
+) {
+    val s = LocalStrings.current
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onBack, modifier = Modifier.testTag("folder_back_button")) {
+                Text("← ${s.backToFolders}")
+            }
+            Spacer(Modifier.width(6.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    folderName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    s.tracksUnit(trackCount),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (trackCount > 0) {
+                TextButton(onClick = onPlayAll, modifier = Modifier.testTag("folder_play_all")) {
+                    Text(s.folderPlayAll, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -1354,6 +1468,16 @@ private fun CenterText(text: String) {
 private fun formatDuration(ms: Long): String {
     val totalSec = (ms / 1000).coerceAtLeast(0)
     return String.format(Locale.US, "%d:%02d", totalSec / 60, totalSec % 60)
+}
+
+private fun formatFileSize(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1.0) {
+        String.format(Locale.US, "%.1f MB", mb)
+    } else {
+        "${(bytes / 1024L).coerceAtLeast(1L)} KB"
+    }
 }
 
 @Composable

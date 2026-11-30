@@ -9,4 +9,6 @@ data class Track(
     val contentUri: String,
     val folder: String = "",
     val filename: String = "",
+    val sizeBytes: Long = 0L,
+    val dateAddedSec: Long = 0L,
 )

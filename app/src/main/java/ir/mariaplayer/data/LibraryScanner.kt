@@ -38,6 +38,8 @@ object LibraryScanner {
             MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.DATE_ADDED,
         )
         val pathCol = if (Build.VERSION.SDK_INT >= 29)
             MediaStore.Audio.Media.RELATIVE_PATH
@@ -57,6 +59,8 @@ object LibraryScanner {
             val albumCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
             val durCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
             val nameCol = c.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+            val sizeCol = c.getColumnIndex(MediaStore.Audio.Media.SIZE)
+            val dateCol = c.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
             val pCol = c.getColumnIndex(pathCol)
             while (c.moveToNext()) {
                 val id = c.getLong(idCol)
@@ -71,6 +75,8 @@ object LibraryScanner {
                     contentUri = uri.toString(),
                     folder = folderName(raw),
                     filename = if (nameCol >= 0) (c.getString(nameCol) ?: "") else "",
+                    sizeBytes = if (sizeCol >= 0) c.getLong(sizeCol).coerceAtLeast(0L) else 0L,
+                    dateAddedSec = if (dateCol >= 0) c.getLong(dateCol).coerceAtLeast(0L) else 0L,
                 )
             }
         }

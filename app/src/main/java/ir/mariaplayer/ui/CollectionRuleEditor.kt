@@ -42,7 +42,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import ir.mariaplayer.R
-import ir.mariaplayer.audio.AudioProfile
 import ir.mariaplayer.data.CollectionRule
 import ir.mariaplayer.data.Track
 import ir.mariaplayer.i18n.AppStrings
@@ -66,41 +65,30 @@ fun CollectionRuleEditor(
     onDismiss: () -> Unit,
     onSave: (label: String, rule: CollectionRule, exclude: Boolean) -> Unit,
     onDelete: (() -> Unit)? = null,
-    audioProfiles: Map<Long, AudioProfile> = emptyMap(),
-    onRequestAnalyze: (() -> Unit)? = null,
+    pinnedCount: Int = 0,
+    excludedCount: Int = 0,
+    onResetOverrides: (() -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
     val presets = remember(strings) {
         listOf(
             SmartPreset(
-                strings.presetRun,
-                strings.presetRun,
+                strings.presetShort,
+                strings.presetShort,
                 "AND",
-                listOf(CollectionRule.Tempo(minBpm = 128), CollectionRule.Energy(minEnergy = 55)),
+                listOf(CollectionRule.Duration(maxMs = 3 * 60_000L)),
             ),
             SmartPreset(
-                strings.presetChill,
-                strings.presetChill,
+                strings.presetPodcast,
+                strings.presetPodcast,
                 "AND",
-                listOf(CollectionRule.Tempo(maxBpm = 94), CollectionRule.Energy(maxEnergy = 52)),
+                listOf(CollectionRule.Duration(minMs = 15 * 60_000L)),
             ),
             SmartPreset(
-                strings.presetEnergy,
-                strings.presetEnergy,
+                strings.presetRemix,
+                strings.presetRemix,
                 "AND",
-                listOf(CollectionRule.Energy(minEnergy = 68)),
-            ),
-            SmartPreset(
-                strings.presetWarm,
-                strings.presetWarm,
-                "AND",
-                listOf(CollectionRule.Brightness(maxBrightness = 42)),
-            ),
-            SmartPreset(
-                strings.presetBright,
-                strings.presetBright,
-                "AND",
-                listOf(CollectionRule.Brightness(minBrightness = 58), CollectionRule.Energy(minEnergy = 48)),
+                listOf(CollectionRule.Pattern("remix|live|acoustic")),
             ),
         )
     }
@@ -128,16 +116,8 @@ fun CollectionRuleEditor(
         else -> CollectionRule.Or(conditions)
     }
 
-    val previewCount = remember(currentRule, allTracks, audioProfiles) {
-        allTracks?.count { currentRule.matches(it, audioProfiles[it.id]) } ?: 0
-    }
-
-    val usesAcousticRule = remember(conditions) {
-        conditions.any {
-            it is CollectionRule.Tempo ||
-                it is CollectionRule.Energy ||
-                it is CollectionRule.Brightness
-        }
+    val previewCount = remember(currentRule, allTracks) {
+        allTracks?.count { currentRule.matches(it) } ?: 0
     }
 
     AlertDialog(
@@ -187,6 +167,31 @@ fun CollectionRuleEditor(
                     Checkbox(checked = exclude, onCheckedChange = { exclude = it })
                     Text(strings.excludeOthersLabel, style = MaterialTheme.typography.bodySmall)
                 }
+
+                if ((pinnedCount > 0 || excludedCount > 0) && onResetOverrides != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                strings.forceOverridesSummary(pinnedCount, excludedCount),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = onResetOverrides) {
+                                Text(strings.resetOverridesBtn)
+                            }
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(10.dp))
 
                 if (conditions.size > 1) {
@@ -223,37 +228,9 @@ fun CollectionRuleEditor(
 
                 AddConditionButton(strings) { newCond -> conditions = conditions + newCond }
 
-                if (usesAcousticRule && audioProfiles.isEmpty() && onRequestAnalyze != null) {
-                    Spacer(Modifier.height(8.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                strings.notAnalyzedHint,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = onRequestAnalyze) {
-                                Text(strings.analyzeNowBtn)
-                            }
-                        }
-                    }
-                }
-
                 Spacer(Modifier.height(10.dp))
-                val analyzedCount = audioProfiles.size
-                val totalCount = allTracks?.size ?: 0
                 Text(
-                    strings.previewMatchCount(previewCount) +
-                        if (usesAcousticRule) strings.analyzedSuffix(analyzedCount, totalCount) else "",
+                    strings.previewMatchCount(previewCount),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Medium,
@@ -294,9 +271,6 @@ private fun ConditionRow(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val typeLabel = when (rule) {
-                is CollectionRule.Tempo -> strings.condTempo
-                is CollectionRule.Energy -> strings.condEnergy
-                is CollectionRule.Brightness -> strings.condBrightness
                 is CollectionRule.Duration -> strings.condDuration
                 is CollectionRule.Pattern -> strings.condRegex
                 is CollectionRule.Manual -> strings.condManual
@@ -318,21 +292,6 @@ private fun ConditionRow(
         }
         Spacer(Modifier.height(6.dp))
         when (rule) {
-            is CollectionRule.Tempo -> TempoFields(rule, strings, onChange)
-            is CollectionRule.Energy -> IntRangeFields(
-                minVal = rule.minEnergy,
-                maxVal = rule.maxEnergy,
-                minLabel = strings.minEnergyLabel,
-                maxLabel = strings.maxEnergyLabel,
-                onChanged = { mn, mx -> onChange(CollectionRule.Energy(mn, mx)) },
-            )
-            is CollectionRule.Brightness -> IntRangeFields(
-                minVal = rule.minBrightness,
-                maxVal = rule.maxBrightness,
-                minLabel = strings.minBrightnessLabel,
-                maxLabel = strings.maxBrightnessLabel,
-                onChanged = { mn, mx -> onChange(CollectionRule.Brightness(mn, mx)) },
-            )
             is CollectionRule.Duration -> DurationFields(rule, strings, onChange)
             is CollectionRule.Pattern -> PatternFields(rule, strings, onChange)
             is CollectionRule.Manual -> Text(
@@ -342,72 +301,6 @@ private fun ConditionRow(
             )
             else -> {}
         }
-    }
-}
-
-@Composable
-private fun TempoFields(
-    rule: CollectionRule.Tempo,
-    strings: AppStrings,
-    onChange: (CollectionRule) -> Unit,
-) {
-    Column {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            listOf(
-                Triple(strings.tempoSlow, null, 88),
-                Triple(strings.tempoMid, 88, 116),
-                Triple(strings.tempoUpbeat, 116, 138),
-                Triple(strings.tempoFast, 138, null),
-            ).forEach { (text, mn, mx) ->
-                FilterChip(
-                    selected = rule.minBpm == mn && rule.maxBpm == mx,
-                    onClick = { onChange(CollectionRule.Tempo(mn, mx)) },
-                    label = { Text(text) },
-                )
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        IntRangeFields(
-            minVal = rule.minBpm,
-            maxVal = rule.maxBpm,
-            minLabel = strings.minBpmLabel,
-            maxLabel = strings.maxBpmLabel,
-            onChanged = { mn, mx -> onChange(CollectionRule.Tempo(mn, mx)) },
-        )
-    }
-}
-
-@Composable
-private fun IntRangeFields(
-    minVal: Int?,
-    maxVal: Int?,
-    minLabel: String,
-    maxLabel: String,
-    onChanged: (Int?, Int?) -> Unit,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(
-            value = minVal?.toString() ?: "",
-            onValueChange = { v -> onChanged(v.filter { it.isDigit() }.toIntOrNull(), maxVal) },
-            singleLine = true,
-            label = { Text(minLabel) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(8.dp))
-        OutlinedTextField(
-            value = maxVal?.toString() ?: "",
-            onValueChange = { v -> onChanged(minVal, v.filter { it.isDigit() }.toIntOrNull()) },
-            singleLine = true,
-            label = { Text(maxLabel) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.weight(1f),
-        )
     }
 }
 
@@ -501,18 +394,6 @@ private fun AddConditionButton(strings: AppStrings, onAdd: (CollectionRule) -> U
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
-            DropdownMenuItem(
-                text = { Text(strings.condTempo) },
-                onClick = { onAdd(CollectionRule.Tempo(minBpm = 110, maxBpm = 140)); expanded = false },
-            )
-            DropdownMenuItem(
-                text = { Text(strings.condEnergy) },
-                onClick = { onAdd(CollectionRule.Energy(minEnergy = 60)); expanded = false },
-            )
-            DropdownMenuItem(
-                text = { Text(strings.condBrightness) },
-                onClick = { onAdd(CollectionRule.Brightness(maxBrightness = 45)); expanded = false },
-            )
             DropdownMenuItem(
                 text = { Text(strings.condDuration) },
                 onClick = { onAdd(CollectionRule.Duration()); expanded = false },

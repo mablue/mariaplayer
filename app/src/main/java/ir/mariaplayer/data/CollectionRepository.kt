@@ -5,7 +5,6 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import ir.mariaplayer.audio.AudioProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -107,12 +106,6 @@ object CollectionRepository {
         }
     }
 
-    /**
-     * System collections (Music/Podcasts/Audiobooks) باید همیشه وجود داشته باشند.
-     * initializeIfNeeded فقط روی داده‌ی خالی اجرا می‌شه؛ اگر کاربر (نسخه‌ی قدیمی)
-     * یکی را حذف کرده باشد، اینجا بازسازی می‌شود — با rule پیش‌فرض (نه دستکاری‌شده).
-     * اگر کاربر rule را دستی عوض کرده باشد، همان باقی می‌ماند چون فقط MISSING را می‌سازد.
-     */
     suspend fun ensureSystemDefaults(context: Context) {
         val raw = context.collectionStore.data.first()[KEY] ?: return
         val list = decode(raw)
@@ -200,7 +193,7 @@ object CollectionRepository {
         val now = System.currentTimeMillis()
         context.collectionStore.edit { p ->
             val list = decode(p[KEY].orEmpty())
-            val order = (list.maxOfOrNull { it.sortOrder } ?: 12) + 1
+            val order = (list.filter { it.id != TRASH_ID }.maxOfOrNull { it.sortOrder } ?: 12) + 1
             p[KEY] = encode(list + Collection(
                 id = id,
                 label = label.trim().ifBlank { "Untitled" },
@@ -254,31 +247,103 @@ object CollectionRepository {
         }
     }
 
+    suspend fun reorderCollections(context: Context, orderedIds: List<String>) {
+        context.collectionStore.edit { p ->
+            val current = decode(p[KEY].orEmpty())
+            val otherOrder = orderedIds.filter { it != ALL_ID }
+            val indexMap = otherOrder.withIndex().associate { (i, cid) -> cid to (i + 1) }
+            var fallback = otherOrder.size + 1
+            val updated = current.map { c ->
+                val newOrder = when {
+                    c.id == ALL_ID -> 0
+                    c.id in indexMap -> indexMap.getValue(c.id)
+                    else -> fallback++
+                }
+                if (c.sortOrder == newOrder) c else c.copy(sortOrder = newOrder)
+            }
+            p[KEY] = encode(updated)
+        }
+    }
+
+    /**
+     * Adds or force-includes a track in any non-All, non-Trash collection.
+     * For Manual rules: appends to trackIds.
+     * For Parametric rules: adds to pinnedTrackIds and clears from excludedTrackIds.
+     */
     suspend fun addTrack(context: Context, id: String, trackId: Long): Boolean {
+        if (id == ALL_ID || id == TRASH_ID) return false
         var added = false
         context.collectionStore.edit { p ->
             p[KEY] = encode(decode(p[KEY].orEmpty()).map { c ->
                 if (c.id != id) c
-                else (c.rule as? CollectionRule.Manual)?.let { r ->
-                    if (trackId in r.trackIds) c else {
-                        added = true
-                        c.copy(rule = CollectionRule.Manual(r.trackIds + trackId),
-                            updatedAt = System.currentTimeMillis())
+                else when (val r = c.rule) {
+                    is CollectionRule.Manual -> {
+                        if (trackId in r.trackIds && trackId !in c.excludedTrackIds) c else {
+                            added = true
+                            val nextIds = if (trackId in r.trackIds) r.trackIds else r.trackIds + trackId
+                            c.copy(
+                                rule = CollectionRule.Manual(nextIds),
+                                excludedTrackIds = c.excludedTrackIds - trackId,
+                                updatedAt = System.currentTimeMillis(),
+                            )
+                        }
                     }
-                } ?: c
+                    else -> {
+                        if (trackId in c.pinnedTrackIds && trackId !in c.excludedTrackIds) c else {
+                            added = true
+                            c.copy(
+                                pinnedTrackIds = c.pinnedTrackIds + trackId,
+                                excludedTrackIds = c.excludedTrackIds - trackId,
+                                updatedAt = System.currentTimeMillis(),
+                            )
+                        }
+                    }
+                }
             })
         }
         return added
     }
 
     suspend fun removeTrack(context: Context, id: String, trackId: Long) {
+        removeTracks(context, id, setOf(trackId))
+    }
+
+    /**
+     * Removes or force-excludes trackIds from any non-All, non-Trash collection.
+     * For Manual rules: removes from trackIds and pinnedTrackIds.
+     * For Parametric rules: removes from pinnedTrackIds and adds to excludedTrackIds.
+     */
+    suspend fun removeTracks(context: Context, id: String, trackIds: Set<Long>) {
+        if (id == ALL_ID || id == TRASH_ID || trackIds.isEmpty()) return
         context.collectionStore.edit { p ->
             p[KEY] = encode(decode(p[KEY].orEmpty()).map { c ->
                 if (c.id != id) c
-                else (c.rule as? CollectionRule.Manual)?.let { r ->
-                    c.copy(rule = CollectionRule.Manual(r.trackIds.filterNot { it == trackId }),
-                        updatedAt = System.currentTimeMillis())
-                } ?: c
+                else when (val r = c.rule) {
+                    is CollectionRule.Manual -> c.copy(
+                        rule = CollectionRule.Manual(r.trackIds.filterNot { it in trackIds }),
+                        pinnedTrackIds = c.pinnedTrackIds - trackIds,
+                        excludedTrackIds = c.excludedTrackIds - trackIds,
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                    else -> c.copy(
+                        pinnedTrackIds = c.pinnedTrackIds - trackIds,
+                        excludedTrackIds = c.excludedTrackIds + trackIds,
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                }
+            })
+        }
+    }
+
+    suspend fun clearOverrides(context: Context, id: String) {
+        context.collectionStore.edit { p ->
+            p[KEY] = encode(decode(p[KEY].orEmpty()).map { c ->
+                if (c.id != id) c
+                else c.copy(
+                    pinnedTrackIds = emptySet(),
+                    excludedTrackIds = emptySet(),
+                    updatedAt = System.currentTimeMillis(),
+                )
             })
         }
     }
@@ -343,19 +408,28 @@ object CollectionRepository {
             val decoded = decode(p[KEY].orEmpty())
             val origin = decoded.filter { c ->
                 c.id != TRASH_ID &&
-                    (c.rule as? CollectionRule.Manual)?.trackIds?.contains(trackId) == true
+                    ((c.rule as? CollectionRule.Manual)?.trackIds?.contains(trackId) == true ||
+                        trackId in c.pinnedTrackIds)
             }.map { it.id }.toSet()
             val originMap = decodeTrashOrigin(p[TRASH_ORIGIN_KEY]).toMutableMap()
             if (origin.isNotEmpty()) originMap[trackId] = origin
             p[TRASH_ORIGIN_KEY] = encodeTrashOrigin(originMap)
             p[KEY] = encode(decoded.map { c ->
                 val r = c.rule
-                if (r is CollectionRule.Manual && trackId in r.trackIds) {
-                    c.copy(
-                        rule = CollectionRule.Manual(r.trackIds.filterNot { it == trackId }),
-                        updatedAt = System.currentTimeMillis(),
-                    )
-                } else c
+                when {
+                    r is CollectionRule.Manual && trackId in r.trackIds ->
+                        c.copy(
+                            rule = CollectionRule.Manual(r.trackIds.filterNot { it == trackId }),
+                            pinnedTrackIds = c.pinnedTrackIds - trackId,
+                            updatedAt = System.currentTimeMillis(),
+                        )
+                    trackId in c.pinnedTrackIds ->
+                        c.copy(
+                            pinnedTrackIds = c.pinnedTrackIds - trackId,
+                            updatedAt = System.currentTimeMillis(),
+                        )
+                    else -> c
+                }
             })
         }
     }
@@ -370,9 +444,16 @@ object CollectionRepository {
             if (targets.isNotEmpty()) {
                 p[KEY] = encode(decode(p[KEY].orEmpty()).map { c ->
                     val r = c.rule
-                    if (r is CollectionRule.Manual && c.id in targets && trackId !in r.trackIds) {
+                    if (c.id !in targets) c
+                    else if (r is CollectionRule.Manual && trackId !in r.trackIds) {
                         c.copy(
                             rule = CollectionRule.Manual(r.trackIds + trackId),
+                            updatedAt = System.currentTimeMillis(),
+                        )
+                    } else if (r !is CollectionRule.Manual) {
+                        c.copy(
+                            pinnedTrackIds = c.pinnedTrackIds + trackId,
+                            excludedTrackIds = c.excludedTrackIds - trackId,
                             updatedAt = System.currentTimeMillis(),
                         )
                     } else c
@@ -388,17 +469,22 @@ object CollectionRepository {
             p[TRASH_ORIGIN_KEY] = ""
             if (originMap.isNotEmpty()) {
                 p[KEY] = encode(decode(p[KEY].orEmpty()).map { c ->
-                    val r = c.rule
-                    if (r is CollectionRule.Manual) {
-                        val toAdd = originMap.filter { (_, colls) -> c.id in colls }
-                            .keys.filterNot { it in r.trackIds }.toSet()
-                        if (toAdd.isNotEmpty()) {
-                            c.copy(
-                                rule = CollectionRule.Manual(r.trackIds + toAdd),
+                    val toAdd = originMap.filter { (_, colls) -> c.id in colls }.keys
+                    if (toAdd.isEmpty()) c
+                    else when (val r = c.rule) {
+                        is CollectionRule.Manual -> {
+                            val missing = toAdd.filterNot { it in r.trackIds }
+                            if (missing.isEmpty()) c else c.copy(
+                                rule = CollectionRule.Manual(r.trackIds + missing),
                                 updatedAt = System.currentTimeMillis(),
                             )
-                        } else c
-                    } else c
+                        }
+                        else -> c.copy(
+                            pinnedTrackIds = c.pinnedTrackIds + toAdd,
+                            excludedTrackIds = c.excludedTrackIds - toAdd,
+                            updatedAt = System.currentTimeMillis(),
+                        )
+                    }
                 })
             }
         }
@@ -417,9 +503,17 @@ object CollectionRepository {
                 if (r is CollectionRule.Manual) {
                     c.copy(
                         rule = CollectionRule.Manual(r.trackIds.filterNot { it in trashed }),
+                        pinnedTrackIds = c.pinnedTrackIds - trashed,
+                        excludedTrackIds = c.excludedTrackIds - trashed,
                         updatedAt = System.currentTimeMillis(),
                     )
-                } else c
+                } else {
+                    c.copy(
+                        pinnedTrackIds = c.pinnedTrackIds - trashed,
+                        excludedTrackIds = c.excludedTrackIds - trashed,
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                }
             })
         }
     }
@@ -436,12 +530,20 @@ object CollectionRepository {
             }
             p[KEY] = encode(decode(p[KEY].orEmpty()).map { c ->
                 val r = c.rule
-                if (r is CollectionRule.Manual && trackId in r.trackIds) {
-                    c.copy(
+                when {
+                    r is CollectionRule.Manual && (trackId in r.trackIds || trackId in c.pinnedTrackIds || trackId in c.excludedTrackIds) -> c.copy(
                         rule = CollectionRule.Manual(r.trackIds.filterNot { it == trackId }),
+                        pinnedTrackIds = c.pinnedTrackIds - trackId,
+                        excludedTrackIds = c.excludedTrackIds - trackId,
                         updatedAt = System.currentTimeMillis(),
                     )
-                } else c
+                    trackId in c.pinnedTrackIds || trackId in c.excludedTrackIds -> c.copy(
+                        pinnedTrackIds = c.pinnedTrackIds - trackId,
+                        excludedTrackIds = c.excludedTrackIds - trackId,
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                    else -> c
+                }
             })
         }
     }
@@ -452,9 +554,7 @@ object CollectionRepository {
         trashedIds: Set<Long> = emptySet(),
         blacklistedIds: Set<Long> = emptySet(),
         excludeIds: Set<Long> = emptySet(),
-        profiles: Map<Long, AudioProfile> = emptyMap(),
     ): List<Track> {
-        // Trash همیشه نمای Trash است — نه فیلتر جهانی.
         if (collection.id == TRASH_ID) {
             return allTracks.filter { it.id in trashedIds && it.id !in blacklistedIds }
         }
@@ -462,47 +562,46 @@ object CollectionRepository {
             is CollectionRule.All -> allTracks
             is CollectionRule.Manual -> {
                 val byId = allTracks.associateBy { it.id }
-                r.trackIds.mapNotNull { byId[it] }
+                val primary = r.trackIds.mapNotNull { byId[it] }
+                if (collection.pinnedTrackIds.isEmpty()) primary
+                else {
+                    val primarySet = r.trackIds.toSet()
+                    val extras = collection.pinnedTrackIds.filter { it !in primarySet }.mapNotNull { byId[it] }
+                    primary + extras
+                }
             }
-            else -> allTracks.filter { r.matches(it, profiles[it.id]) }
+            else -> allTracks.filter { collection.matchesWithOverrides(it) }
         }
-        // excludeIds = ترک‌هایی که در collection دیگری با excludeFromOthers=true هستند.
-        // خود collectionِ partition از exclusion معاف است (collection.id نباید در excludeIds باشد).
         return base.filter {
             it.id !in trashedIds &&
             it.id !in blacklistedIds &&
-            it.id !in excludeIds
+            it.id !in excludeIds &&
+            it.id !in collection.excludedTrackIds
         }
     }
 
-    /**
-     * ترک‌هایی که باید از هر collection دیگری مخفی شوند — یعنی اجتماعِ
-     * collectionهایی که excludeFromOthers = true دارند.
-     * (trash و blacklist همیشه مستقل‌اند.)
-     */
     fun computeExcludedIds(
         allTracks: List<Track>,
         collections: List<Collection>,
         trashedIds: Set<Long> = emptySet(),
         blacklistedIds: Set<Long> = emptySet(),
-        profiles: Map<Long, AudioProfile> = emptyMap(),
     ): Set<Long> {
         val partitions = collections.filter {
             it.excludeFromOthers && it.id != TRASH_ID && it.id != ALL_ID
         }
         if (partitions.isEmpty()) return emptySet()
         val out = HashSet<Long>()
+        val byId = allTracks.associateBy { it.id }
         for (c in partitions) {
             val base = when (val r = c.rule) {
                 is CollectionRule.All -> allTracks
-                is CollectionRule.Manual -> {
-                    val byId = allTracks.associateBy { it.id }
-                    r.trackIds.mapNotNull { byId[it] }
-                }
-                else -> allTracks.filter { r.matches(it, profiles[it.id]) }
+                is CollectionRule.Manual -> r.trackIds.mapNotNull { byId[it] }
+                else -> allTracks.filter { c.matchesWithOverrides(it) }
             }
             for (t in base) {
-                if (t.id !in trashedIds && t.id !in blacklistedIds) out += t.id
+                if (t.id !in trashedIds && t.id !in blacklistedIds && t.id !in c.excludedTrackIds) {
+                    out += t.id
+                }
             }
         }
         return out
@@ -515,6 +614,8 @@ object CollectionRepository {
             put("isSystem", c.isSystem); put("sortOrder", c.sortOrder)
             put("createdAt", c.createdAt); put("updatedAt", c.updatedAt)
             put("excludeFromOthers", c.excludeFromOthers)
+            if (c.pinnedTrackIds.isNotEmpty()) put("pinnedIds", JSONArray(c.pinnedTrackIds.toList()))
+            if (c.excludedTrackIds.isNotEmpty()) put("excludedIds", JSONArray(c.excludedTrackIds.toList()))
             put("rule", encodeRule(c.rule))
         })
         return arr.toString()
@@ -546,21 +647,6 @@ object CollectionRepository {
                 put("type", "not")
                 put("rule", encodeRule(rule.rule))
             }
-            is CollectionRule.Tempo -> {
-                put("type", "tempo")
-                if (rule.minBpm == null) put("minBpm", JSONObject.NULL) else put("minBpm", rule.minBpm)
-                if (rule.maxBpm == null) put("maxBpm", JSONObject.NULL) else put("maxBpm", rule.maxBpm)
-            }
-            is CollectionRule.Energy -> {
-                put("type", "energy")
-                if (rule.minEnergy == null) put("minEnergy", JSONObject.NULL) else put("minEnergy", rule.minEnergy)
-                if (rule.maxEnergy == null) put("maxEnergy", JSONObject.NULL) else put("maxEnergy", rule.maxEnergy)
-            }
-            is CollectionRule.Brightness -> {
-                put("type", "brightness")
-                if (rule.minBrightness == null) put("minBrightness", JSONObject.NULL) else put("minBrightness", rule.minBrightness)
-                if (rule.maxBrightness == null) put("maxBrightness", JSONObject.NULL) else put("maxBrightness", rule.maxBrightness)
-            }
         }
     }
 
@@ -571,6 +657,14 @@ object CollectionRepository {
             val out = ArrayList<Collection>(arr.length())
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
+                val pinnedArr = o.optJSONArray("pinnedIds")
+                val pinned = if (pinnedArr != null) {
+                    (0 until pinnedArr.length()).mapTo(HashSet()) { pinnedArr.getLong(it) }
+                } else emptySet()
+                val excludedArr = o.optJSONArray("excludedIds")
+                val excluded = if (excludedArr != null) {
+                    (0 until excludedArr.length()).mapTo(HashSet()) { excludedArr.getLong(it) }
+                } else emptySet()
                 out += Collection(
                     id = o.getString("id"),
                     label = o.optString("label", "Untitled"),
@@ -579,6 +673,8 @@ object CollectionRepository {
                     createdAt = o.optLong("createdAt", 0L),
                     updatedAt = o.optLong("updatedAt", 0L),
                     excludeFromOthers = o.optBoolean("excludeFromOthers", false),
+                    pinnedTrackIds = pinned,
+                    excludedTrackIds = excluded,
                     rule = decodeRule(o.getJSONObject("rule")),
                 )
             }
@@ -597,21 +693,7 @@ object CollectionRepository {
         "duration" -> CollectionRule.Duration(
             minMs = if (o.isNull("minMs")) null else o.getLong("minMs"),
             maxMs = if (o.isNull("maxMs")) null else o.getLong("maxMs"))
-        "tempo" -> CollectionRule.Tempo(
-            minBpm = if (o.isNull("minBpm")) null else o.getInt("minBpm"),
-            maxBpm = if (o.isNull("maxBpm")) null else o.getInt("maxBpm"))
-        "energy" -> CollectionRule.Energy(
-            minEnergy = if (o.isNull("minEnergy")) null else o.getInt("minEnergy"),
-            maxEnergy = if (o.isNull("maxEnergy")) null else o.getInt("maxEnergy"))
-        "brightness" -> CollectionRule.Brightness(
-            minBrightness = if (o.isNull("minBrightness")) null else o.getInt("minBrightness"),
-            maxBrightness = if (o.isNull("maxBrightness")) null else o.getInt("maxBrightness"))
-        "types" -> {
-            // backward-compat: old data had CollectionRule.Types. Since C46b
-            // removed the concept, degrade to an empty Manual collection so
-            // nothing silently becomes "All" or "nothing matches".
-            CollectionRule.Manual(emptyList())
-        }
+        "tempo", "energy", "brightness", "types" -> CollectionRule.Manual(emptyList())
         "pattern" -> {
             val arr = o.optJSONArray("fields") ?: JSONArray()
             val set = mutableSetOf<CollectionRule.Pattern.Field>()

@@ -1,14 +1,7 @@
 package ir.mariaplayer.ui
 
 import android.graphics.Bitmap
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -38,9 +31,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -54,11 +44,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ir.mariaplayer.R
 import ir.mariaplayer.art.AlbumArtCache
-import ir.mariaplayer.audio.AudioProfile
 import ir.mariaplayer.data.Track
 import ir.mariaplayer.i18n.LocalStrings
-import kotlin.math.abs
-import kotlin.math.sin
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -112,19 +99,23 @@ fun GlassTrackRow(
     isPlaying: Boolean = false,
     isSelected: Boolean = false,
     track: Track? = null,
-    profile: AudioProfile? = null,
+    showAlbumArt: Boolean = true,
     savedPositionMs: Long = 0L,
     restoreMode: Boolean = false,
     onRestoreClick: (() -> Unit)? = null,
-    onHookPreviewClick: (() -> Unit)? = null,
     deleteIsPermanent: Boolean = false,
 ) {
     val context = LocalContext.current
     val strings = LocalStrings.current
     val art by produceState<Bitmap?>(
-        initialValue = track?.let { AlbumArtCache.peek(it.id) },
+        initialValue = if (showAlbumArt) track?.let { AlbumArtCache.peek(it.id) } else null,
         key1 = track?.id,
+        key2 = showAlbumArt,
     ) {
+        if (!showAlbumArt) {
+            value = null
+            return@produceState
+        }
         if (track != null && value == null) {
             value = AlbumArtCache.get(context, track.id, track.contentUri)
         }
@@ -138,9 +129,9 @@ fun GlassTrackRow(
         onClick = onClick,
         onLongClick = onLongClick,
         containerColor = when {
-            isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+            isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
             isActive -> MaterialTheme.colorScheme.primaryContainer
-            else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+            else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
         },
         borderColor = when {
             isSelected -> MaterialTheme.colorScheme.primary
@@ -158,7 +149,7 @@ fun GlassTrackRow(
             ) {
                 Box(
                     Modifier
-                        .size(48.dp)
+                        .size(46.dp)
                         .clip(MaterialTheme.shapes.medium)
                         .background(
                             Brush.linearGradient(
@@ -193,9 +184,13 @@ fun GlassTrackRow(
                                 .background(Color.Black.copy(alpha = 0.45f)),
                             contentAlignment = Alignment.Center,
                         ) {
-                            MiniEqualizer(
-                                animated = isPlaying,
-                                barColor = MaterialTheme.colorScheme.primary,
+                            Icon(
+                                painter = painterResource(
+                                    if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow
+                                ),
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
@@ -204,67 +199,39 @@ fun GlassTrackRow(
                 Spacer(Modifier.width(12.dp))
 
                 Column(Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            title,
-                            color = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer
-                            else MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                    }
+                    Text(
+                        title,
+                        color = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     if (subtitle.isNotBlank()) {
                         Text(
                             subtitle,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (profile != null || resumeFraction > 0f) {
-                        Spacer(Modifier.height(4.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                    if (resumeFraction > 0f && !isActive) {
+                        Spacer(Modifier.height(3.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(6.dp),
                         ) {
-                            if (profile != null && profile.bpm > 0) {
-                                MicroBadge(
-                                    text = "${profile.bpm} BPM",
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                )
-                                MicroBadge(
-                                    text = "⚡${profile.energy}",
-                                    tint = MaterialTheme.colorScheme.tertiary,
-                                )
-                            }
-                            if (resumeFraction > 0f && !isActive) {
-                                MicroBadge(
-                                    text = strings.resumeLabel((resumeFraction * 100).toInt()),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
+                            Text(
+                                text = strings.resumeLabel((resumeFraction * 100).toInt()),
+                                color = MaterialTheme.colorScheme.primary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
                         }
-                    }
-                }
-
-                if (onHookPreviewClick != null && !restoreMode && !isSelected) {
-                    IconButton(
-                        onClick = onHookPreviewClick,
-                        modifier = Modifier.minimumInteractiveComponentSize().size(36.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_forward),
-                            contentDescription = strings.hookPreviewDesc,
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(18.dp),
-                        )
                     }
                 }
 
@@ -336,66 +303,6 @@ fun GlassTrackRow(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun MicroBadge(text: String, tint: Color) {
-    Surface(
-        color = tint.copy(alpha = 0.14f),
-        contentColor = tint,
-        shape = RoundedCornerShape(6.dp),
-    ) {
-        Text(
-            text = text,
-            color = tint,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-        )
-    }
-}
-
-@Composable
-fun MiniEqualizer(
-    animated: Boolean,
-    barColor: Color,
-    modifier: Modifier = Modifier,
-) {
-    val phase = if (animated) {
-        val transition = rememberInfiniteTransition(label = "eq")
-        val p by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 6.28318f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(900, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "eqPhase",
-        )
-        p
-    } else 0.7f
-
-    Canvas(modifier.size(width = 20.dp, height = 16.dp)) {
-        val barW = size.width / 5f
-        val gap = barW
-        val phases = floatArrayOf(0f, 1.9f, 3.6f)
-        for (i in 0 until 3) {
-            val hFrac = if (animated) {
-                0.28f + 0.72f * abs(sin(phase + phases[i]))
-            } else {
-                floatArrayOf(0.45f, 0.85f, 0.6f)[i]
-            }
-            val barH = size.height * hFrac
-            val x = i * (barW + gap)
-            drawRoundRect(
-                color = barColor,
-                topLeft = Offset(x, size.height - barH),
-                size = Size(barW, barH),
-                cornerRadius = CornerRadius(barW / 2f, barW / 2f),
-            )
         }
     }
 }
