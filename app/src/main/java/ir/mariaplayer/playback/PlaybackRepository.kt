@@ -502,17 +502,19 @@ class PlaybackRepository(private val context: Context) {
             }
         }
         val newId = c.currentMediaItem?.mediaId?.toLongOrNull()
+        val metaDur = c.currentMediaItem?.mediaMetadata?.extras?.getLong("durationMs") ?: 0L
+        val curDur = c.duration.coerceAtLeast(0L)
         if (newId != null && newId != oldId && !isResumeSeekPending(newId)) {
             scope.launch {
                 val saved = PlaybackPrefs.readPosition(context, newId)
-                val metaDur = c.currentMediaItem?.mediaMetadata?.extras?.getLong("durationMs") ?: 0L
-                val dur = max(c.duration.coerceAtLeast(0L), metaDur)
+                val active = controller ?: return@launch
+                val dur = max(max(active.duration.coerceAtLeast(0L), curDur), metaDur)
                 val targetPos = sanitizeResumePosition(saved ?: 0L, dur)
-                if (targetPos > 1_000L && c.currentMediaItem?.mediaId?.toLongOrNull() == newId) {
+                if (targetPos > 1_000L && active.currentMediaItem?.mediaId?.toLongOrNull() == newId) {
                     pendingResumeTrackId = newId
                     pendingResumePosMs = targetPos
                     pendingResumeUntilMs = SystemClock.elapsedRealtime() + 1_500L
-                    controller?.seekTo(targetPos)
+                    active.seekTo(targetPos)
                 }
             }
         }
@@ -533,11 +535,12 @@ class PlaybackRepository(private val context: Context) {
                     pendingResumeTrackId = null
                     pendingResumeUntilMs = 0L
                 }
-                prevPositionMs = c.currentPosition
+                val pos = c.currentPosition.coerceAtLeast(0L)
+                prevPositionMs = pos
                 saveScope.launch {
-                    PlaybackPrefs.save(context, tid, c.currentPosition)
-                    if (c.currentPosition > 1_000L) {
-                        PlaybackPrefs.savePosition(context, tid, c.currentPosition)
+                    PlaybackPrefs.save(context, tid, pos)
+                    if (pos > 1_000L) {
+                        PlaybackPrefs.savePosition(context, tid, pos)
                     }
                 }
             }

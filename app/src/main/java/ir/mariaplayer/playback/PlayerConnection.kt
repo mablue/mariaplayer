@@ -9,9 +9,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
-import com.google.common.util.concurrent.MoreExecutors
 
 @Composable
 fun rememberPlayerController(): MediaController? {
@@ -33,7 +33,7 @@ fun rememberPlayerController(): MediaController? {
                 // we don't leak a MediaSession connection.
                 if (disposed) c?.release() else controller = c
             },
-            MoreExecutors.directExecutor(),
+            ContextCompat.getMainExecutor(ctx),
         )
     }
 
