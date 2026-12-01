@@ -51,11 +51,10 @@ jobs:
           KS_PATH="${GITHUB_WORKSPACE}/keystore/mariaplayer.jks"
           PASS_FILE="${GITHUB_WORKSPACE}/keystore/mariaplayer-keystore-password.txt"
           if [ ! -f "$KS_PATH" ] || [ ! -f "$PASS_FILE" ]; then
-            echo "::error::Missing keystore/mariaplayer.jks or keystore/mariaplayer-keystore-password.txt in repository."
+            echo "::error::Missing keystore/mariaplayer.jks or keystore/mariaplayer-keystore-password.txt"
             exit 1
           fi
-          KS_PASS=$(tr -d '
-' < "$PASS_FILE")
+          KS_PASS=$(tr -d '[:space:]' < "$PASS_FILE")
           keytool -list -keystore "$KS_PATH" -storepass "$KS_PASS" -alias mariaplayer >/dev/null
           {
             echo "KEYSTORE_PATH=$KS_PATH"
