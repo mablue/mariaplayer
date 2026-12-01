@@ -19,17 +19,15 @@ val vMinor = readVersionProp("minor", "0")
 android {
     signingConfigs {
         create("release") {
-            val ksPath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/keystore/mariaplayer.jks"
-            val ksFile = file(ksPath)
+            val ksPath = System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+                ?: "${rootDir}/keystore/mariaplayer.jks"
             val ksPassFile = file("${rootDir}/keystore/mariaplayer-keystore-password.txt")
             val ksPass = System.getenv("KEYSTORE_PASS")?.takeIf { it.isNotBlank() }
-                ?: if (ksPassFile.exists()) ksPassFile.readText().trim() else null
-            if (ksFile.exists() && !ksPass.isNullOrBlank()) {
-                storeFile = ksFile
-                storePassword = ksPass
-                keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "mariaplayer"
-                keyPassword = System.getenv("KEY_PASS")?.takeIf { it.isNotBlank() } ?: ksPass
-            }
+                ?: ksPassFile.readText().trim()
+            storeFile = file(ksPath)
+            storePassword = ksPass
+            keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "mariaplayer"
+            keyPassword = System.getenv("KEY_PASS")?.takeIf { it.isNotBlank() } ?: ksPass
         }
         create("debugConfig") {
             storeFile = file("${rootDir}/debug.keystore")
