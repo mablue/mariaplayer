@@ -192,6 +192,8 @@ data class AppStrings(
     val lyricsSettingsTranslate: String,
     val lyricsSettingsTranslateHint: String,
     val lyricsSettingsTargetLang: String,
+    val lyricsTranslating: String,
+    val lyricsTranslateFailed: String,
 )
 
 val EnglishStrings = AppStrings(
@@ -359,6 +361,8 @@ val EnglishStrings = AppStrings(
     lyricsSettingsTranslate = "Show translation",
     lyricsSettingsTranslateHint = "Online translation (no API key required)",
     lyricsSettingsTargetLang = "Target language",
+    lyricsTranslating = "Translating lyrics...",
+    lyricsTranslateFailed = "Translation unavailable",
 )
 
 val PersianStrings = AppStrings(
@@ -526,6 +530,8 @@ val PersianStrings = AppStrings(
     lyricsSettingsTranslate = "نمایش ترجمه",
     lyricsSettingsTranslateHint = "ترجمه آنلاین (بدون نیاز به کلید)",
     lyricsSettingsTargetLang = "زبان مقصد ترجمه",
+    lyricsTranslating = "در حال ترجمه متن...",
+    lyricsTranslateFailed = "ترجمه ناموفق بود",
 )
 
 val TurkishStrings = EnglishStrings.copy(
@@ -597,6 +603,8 @@ val TurkishStrings = EnglishStrings.copy(
     sortRecent = "Eklenme tarihi",
     sortDuration = "Süre",
     sortSize = "Dosya boyutu",
+    lyricsTranslating = "Çeviriliyor...",
+    lyricsTranslateFailed = "Çeviri başarısız",
 )
 
 val ArabicStrings = EnglishStrings.copy(
@@ -658,6 +666,8 @@ val ArabicStrings = EnglishStrings.copy(
     sortRecent = "تاريخ الإضافة",
     sortDuration = "المدة",
     sortSize = "حجم الملف",
+    lyricsTranslating = "جاري الترجمة...",
+    lyricsTranslateFailed = "تعذرت الترجمة",
 )
 
 fun stringsFor(lang: AppLanguage): AppStrings = when (AppLanguage.resolve(lang)) {

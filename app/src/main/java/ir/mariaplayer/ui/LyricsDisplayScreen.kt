@@ -121,6 +121,9 @@ fun LyricsDisplayScreen(
     var positionMs by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(controller?.isPlaying ?: false) }
     var translations by remember(mediaId) { mutableStateOf<List<String>?>(null) }
+    var translating by remember(mediaId) { mutableStateOf(false) }
+    var translationFailed by remember(mediaId) { mutableStateOf(false) }
+    var translationTrigger by remember(mediaId) { mutableIntStateOf(0) }
 
     val fnParsed = remember(filename) { parseFilename(filename) }
     var editTitle by remember(mediaId) {
@@ -177,28 +180,58 @@ fun LyricsDisplayScreen(
         }
     }
 
-    LaunchedEffect(state, prefs.showTranslation, prefs.translationLang, trackId) {
-        if (!prefs.showTranslation) { translations = null; return@LaunchedEffect }
-        val synced = state as? DispState.Synced ?: return@LaunchedEffect
+    LaunchedEffect(state, prefs.showTranslation, prefs.translationLang, trackId, translationTrigger) {
+        if (!prefs.showTranslation) {
+            translations = null
+            translating = false
+            translationFailed = false
+            return@LaunchedEffect
+        }
+        val texts: List<String> = when (val s = state) {
+            is DispState.Synced -> s.lines.map { it.text }
+            is DispState.Plain -> s.text.lines()
+            else -> {
+                translating = false
+                translationFailed = false
+                return@LaunchedEffect
+            }
+        }
+        if (texts.isEmpty()) {
+            translations = null
+            translating = false
+            translationFailed = false
+            return@LaunchedEffect
+        }
         val id = trackId ?: return@LaunchedEffect
 
         val cached = LyricsCache.readTranslation(context, id, prefs.translationLang)
-        if (cached != null && cached.size == synced.lines.size) {
+        if (cached != null && cached.size == texts.size) {
             translations = cached
+            translating = false
+            translationFailed = false
             return@LaunchedEffect
         }
 
+        translations = null
+        translating = true
+        translationFailed = false
         try {
-            val texts = synced.lines.map { it.text }
             val result = OnlineTranslator.translateBatch(texts, prefs.translationLang)
             if (result != null && result.size == texts.size) {
                 translations = result
+                translationFailed = false
                 LyricsCache.writeTranslation(context, id, prefs.translationLang, result)
             } else {
                 translations = null
+                translationFailed = true
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: Throwable) {
             translations = null
+            translationFailed = true
+        } finally {
+            translating = false
         }
     }
 
@@ -331,6 +364,7 @@ fun LyricsDisplayScreen(
                                         context, id,
                                         s.result.syncedLyrics, s.result.plainLyrics,
                                     )
+                                    LyricsCache.clearTranslation(context, id)
                                     LyricsProbeCache.clear(id)
                                     state = when {
                                         !s.result.syncedLyrics.isNullOrBlank() -> {
@@ -358,7 +392,11 @@ fun LyricsDisplayScreen(
                         prefs = prefs,
                         onSeek = { ms -> controller?.seekTo(ms) },
                     )
-                    is DispState.Plain -> PlainBody(s.text)
+                    is DispState.Plain -> PlainBody(
+                        text = s.text,
+                        translations = translations,
+                        prefs = prefs,
+                    )
                     DispState.NotFound -> NotFoundBody(
                         onEdit = { state = DispState.Editing },
                         onPaste = { state = DispState.PasteSheet },
@@ -379,6 +417,7 @@ fun LyricsDisplayScreen(
                             if (id != null && text.isNotBlank()) {
                                 scope.launch {
                                     LyricsCache.writeLyrics(context, id, null, text)
+                                    LyricsCache.clearTranslation(context, id)
                                     LyricsProbeCache.clear(id)
                                     state = DispState.Plain(text)
                                 }
@@ -392,6 +431,52 @@ fun LyricsDisplayScreen(
                         onRetry = { trigger += 1 },
                         onEdit = { state = DispState.Editing },
                     )
+                }
+
+                if (prefs.showTranslation && (state is DispState.Synced || state is DispState.Plain)) {
+                    if (translating) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 6.dp)
+                                .testTag("lyrics_translating_pill"),
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Text(
+                                    strings.lyricsTranslating,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    } else if (translationFailed) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 6.dp)
+                                .clickable { translationTrigger += 1 }
+                                .testTag("lyrics_translate_retry"),
+                        ) {
+                            Text(
+                                "${strings.lyricsTranslateFailed} · ${strings.lyricsRetryBtn}",
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -888,7 +973,13 @@ private fun SyncedLine(
 }
 
 @Composable
-private fun PlainBody(text: String) {
+private fun PlainBody(
+    text: String,
+    translations: List<String>?,
+    prefs: DisplayPrefs,
+) {
+    val lines = remember(text) { text.lines() }
+    val showTr = prefs.showTranslation && translations != null && translations.size == lines.size
     Column(
         Modifier
             .fillMaxSize()
@@ -896,13 +987,41 @@ private fun PlainBody(text: String) {
             .padding(horizontal = 24.dp, vertical = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
-            text,
-            color = MaterialTheme.colorScheme.onBackground,
-            fontSize = 18.sp,
-            lineHeight = 28.sp,
-            textAlign = TextAlign.Center,
-        )
+        if (!showTr) {
+            Text(
+                text,
+                color = MaterialTheme.colorScheme.onBackground,
+                fontSize = 18.sp,
+                lineHeight = 28.sp,
+                textAlign = TextAlign.Center,
+            )
+        } else {
+            lines.forEachIndexed { idx, line ->
+                if (line.isBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                } else {
+                    Text(
+                        line,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        fontSize = 18.sp,
+                        lineHeight = 26.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    val tr = translations?.getOrNull(idx)
+                    if (!tr.isNullOrBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            tr,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+        }
         Spacer(Modifier.height(48.dp))
     }
 }

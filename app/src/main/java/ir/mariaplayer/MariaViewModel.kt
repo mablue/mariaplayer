@@ -27,12 +27,14 @@ import ir.mariaplayer.lyrics.LyricsFetcher
 import ir.mariaplayer.lyrics.LyricsProbeCache
 import ir.mariaplayer.playback.PlaybackRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -154,11 +156,14 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     private var lyricsProbeJob: Job? = null
     private var lyricsAlertTimerJob: Job? = null
 
+    @OptIn(FlowPreview::class)
+    private val debouncedQueryFlow = queryFlow.debounce { q -> if (q.isEmpty()) 0L else 80L }
+
     private val filterFlow = combine(
         selectedCollectionIdFlow,
         LibraryPrefs.observeSort(app.applicationContext),
         LibraryPrefs.observeSortAscending(app.applicationContext),
-        queryFlow,
+        debouncedQueryFlow,
         folderFilterFlow,
         LibraryPrefs.observeFolderView(app.applicationContext),
         openFolderNameFlow,

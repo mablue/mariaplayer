@@ -597,7 +597,8 @@ private fun LibraryScreen(
     var showBulkDeleteDialog by remember { mutableStateOf(false) }
     var showEmptyTrashDialog by remember { mutableStateOf(false) }
     var showBulkAddDialog by remember { mutableStateOf(false) }
-    var searchActive by remember { mutableStateOf(false) }
+    var searchActive by rememberSaveable { mutableStateOf(false) }
+    var localQuery by rememberSaveable { mutableStateOf(uiState.query) }
     var showAbout by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
@@ -668,6 +669,7 @@ private fun LibraryScreen(
 
     BackHandler(enabled = searchActive) {
         searchActive = false
+        localQuery = ""
         onQueryChange("")
     }
 
@@ -790,6 +792,7 @@ private fun LibraryScreen(
                                 IconButton(
                                     onClick = {
                                         searchActive = false
+                                        localQuery = ""
                                         onQueryChange("")
                                     },
                                     modifier = Modifier.testTag("close_search_button"),
@@ -845,7 +848,7 @@ private fun LibraryScreen(
                                             modifier = Modifier.weight(1f),
                                             contentAlignment = Alignment.CenterStart,
                                         ) {
-                                            if (uiState.query.isEmpty()) {
+                                            if (localQuery.isEmpty()) {
                                                 Text(
                                                     s.searchHint,
                                                     style = MaterialTheme.typography.bodyMedium,
@@ -855,8 +858,11 @@ private fun LibraryScreen(
                                                 )
                                             }
                                             BasicTextField(
-                                                value = uiState.query,
-                                                onValueChange = onQueryChange,
+                                                value = localQuery,
+                                                onValueChange = { next ->
+                                                    localQuery = next
+                                                    onQueryChange(next)
+                                                },
                                                 singleLine = true,
                                                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                                                     color = MaterialTheme.colorScheme.onSurface,
@@ -868,9 +874,12 @@ private fun LibraryScreen(
                                                     .testTag("search_input"),
                                             )
                                         }
-                                        if (uiState.query.isNotEmpty()) {
+                                        if (localQuery.isNotEmpty()) {
                                             IconButton(
-                                                onClick = { onQueryChange("") },
+                                                onClick = {
+                                                    localQuery = ""
+                                                    onQueryChange("")
+                                                },
                                                 modifier = Modifier.minimumInteractiveComponentSize().size(32.dp),
                                             ) {
                                                 Icon(
