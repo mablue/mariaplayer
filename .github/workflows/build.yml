@@ -45,28 +45,24 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: Decode signing keystore
-        env:
-          KEYSTORE_B64:  ${{ secrets.KEYSTORE_B64 }}
-          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
-          KEY_ALIAS:     ${{ secrets.KEY_ALIAS || 'mariaplayer' }}
+      - name: Prepare signing keystore
         run: |
           set -euo pipefail
-          if [ -z "${KEYSTORE_PASS}" ]; then
-            echo "::error::Missing required secret KEYSTORE_PASS in GitHub repository secrets."
+          KS_PATH="${GITHUB_WORKSPACE}/keystore/mariaplayer.jks"
+          PASS_FILE="${GITHUB_WORKSPACE}/keystore/mariaplayer-keystore-password.txt"
+          if [ ! -f "$KS_PATH" ] || [ ! -f "$PASS_FILE" ]; then
+            echo "::error::Missing keystore/mariaplayer.jks or keystore/mariaplayer-keystore-password.txt in repository."
             exit 1
           fi
-          mkdir -p "$RUNNER_TEMP/keystore"
-          KS_PATH="$RUNNER_TEMP/keystore/mariaplayer.jks"
-          if [ -n "${KEYSTORE_B64}" ]; then
-            printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$KS_PATH"
-          elif [ -f "${GITHUB_WORKSPACE}/mariaplayer.jks" ]; then
-            cp "${GITHUB_WORKSPACE}/mariaplayer.jks" "$KS_PATH"
-          else
-            echo "::error::Missing KEYSTORE_B64 secret and root mariaplayer.jks."
-            exit 1
-          fi
-          keytool -list -keystore "$KS_PATH" -storepass "${KEYSTORE_PASS}" -alias "${KEY_ALIAS}" >/dev/null
+          KS_PASS=$(tr -d '
+' < "$PASS_FILE")
+          keytool -list -keystore "$KS_PATH" -storepass "$KS_PASS" -alias mariaplayer >/dev/null
+          {
+            echo "KEYSTORE_PATH=$KS_PATH"
+            echo "KEYSTORE_PASS=$KS_PASS"
+            echo "KEY_ALIAS=mariaplayer"
+            echo "KEY_PASS=$KS_PASS"
+          } >> "$GITHUB_ENV"
           stat -c%s "$KS_PATH"
 
       - name: Run unit tests
@@ -76,18 +72,12 @@ jobs:
         env:
           VERSION_CODE:  ${{ github.run_number }}
           KEYSTORE_PATH: ${{ runner.temp }}/keystore/mariaplayer.jks
-          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
-          KEY_ALIAS:     ${{ secrets.KEY_ALIAS || 'mariaplayer' }}
-          KEY_PASS:      ${{ secrets.KEY_PASS || secrets.KEYSTORE_PASS }}
         run: ./gradlew :app:assembleRelease --no-daemon --build-cache --stacktrace
 
       - name: Build release AAB
         env:
           VERSION_CODE:  ${{ github.run_number }}
           KEYSTORE_PATH: ${{ runner.temp }}/keystore/mariaplayer.jks
-          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
-          KEY_ALIAS:     ${{ secrets.KEY_ALIAS || 'mariaplayer' }}
-          KEY_PASS:      ${{ secrets.KEY_PASS || secrets.KEYSTORE_PASS }}
         run: ./gradlew :app:bundleRelease --no-daemon --build-cache --stacktrace
 
       - name: Stage release APKs & AAB
@@ -130,9 +120,6 @@ jobs:
       - name: Generate Cafe Bazaar .bin (bundle-signer v0.1.14)
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/keystore/mariaplayer.jks
-          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
-          KEY_ALIAS:     ${{ secrets.KEY_ALIAS || 'mariaplayer' }}
-          KEY_PASS:      ${{ secrets.KEY_PASS || secrets.KEYSTORE_PASS }}
           VER:           ${{ steps.stage.outputs.ver }}
           SHA:           ${{ steps.stage.outputs.sha }}
           GITHUB_TOKEN:  ${{ secrets.GITHUB_TOKEN }}

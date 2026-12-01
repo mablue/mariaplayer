@@ -21,11 +21,14 @@ android {
         create("release") {
             val ksPath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/keystore/mariaplayer.jks"
             val ksFile = file(ksPath)
-            if (ksFile.exists()) {
+            val ksPassFile = file("${rootDir}/keystore/mariaplayer-keystore-password.txt")
+            val ksPass = System.getenv("KEYSTORE_PASS")?.takeIf { it.isNotBlank() }
+                ?: if (ksPassFile.exists()) ksPassFile.readText().trim() else null
+            if (ksFile.exists() && !ksPass.isNullOrBlank()) {
                 storeFile = ksFile
-                storePassword = System.getenv("KEYSTORE_PASS")
-                keyAlias = System.getenv("KEY_ALIAS") ?: "mariaplayer"
-                keyPassword = System.getenv("KEY_PASS") ?: System.getenv("KEYSTORE_PASS")
+                storePassword = ksPass
+                keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "mariaplayer"
+                keyPassword = System.getenv("KEY_PASS")?.takeIf { it.isNotBlank() } ?: ksPass
             }
         }
         create("debugConfig") {

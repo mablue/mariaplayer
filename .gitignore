@@ -4,8 +4,6 @@ local.properties
 *.log
 *.apk
 mariaplayer-*.apk
-keystore/
-*.jks
 !/mariaplayer.jks
 *.keystore
 keystore.properties
