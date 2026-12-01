@@ -70,13 +70,11 @@ jobs:
       - name: Build release APK
         env:
           VERSION_CODE:  ${{ github.run_number }}
-          KEYSTORE_PATH: ${{ runner.temp }}/keystore/mariaplayer.jks
         run: ./gradlew :app:assembleRelease --no-daemon --build-cache --stacktrace
 
       - name: Build release AAB
         env:
           VERSION_CODE:  ${{ github.run_number }}
-          KEYSTORE_PATH: ${{ runner.temp }}/keystore/mariaplayer.jks
         run: ./gradlew :app:bundleRelease --no-daemon --build-cache --stacktrace
 
       - name: Stage release APKs & AAB
@@ -118,7 +116,6 @@ jobs:
 
       - name: Generate Cafe Bazaar .bin (bundle-signer v0.1.14)
         env:
-          KEYSTORE_PATH: ${{ runner.temp }}/keystore/mariaplayer.jks
           VER:           ${{ steps.stage.outputs.ver }}
           SHA:           ${{ steps.stage.outputs.sha }}
           GITHUB_TOKEN:  ${{ secrets.GITHUB_TOKEN }}
