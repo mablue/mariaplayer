@@ -98,7 +98,7 @@ fun CollectionBar(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = c.label,
+                                text = c.displayLabel(strings),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 color = contentColor,
@@ -219,15 +219,29 @@ fun ManageTabsDialog(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                fixedFirst.label,
+                                fixedFirst.displayLabel(s),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.weight(1f),
                             )
+                            IconButton(
+                                onClick = {
+                                    onDismiss()
+                                    onEditCollection(fixedFirst)
+                                },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_edit),
+                                    contentDescription = s.editTabLabel,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -242,7 +256,7 @@ fun ManageTabsDialog(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                coll.label,
+                                coll.displayLabel(s),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,

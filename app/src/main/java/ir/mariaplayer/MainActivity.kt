@@ -59,6 +59,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -113,7 +114,9 @@ import ir.mariaplayer.i18n.AppLanguage
 import ir.mariaplayer.i18n.LocalStrings
 import ir.mariaplayer.playback.ACTION_TRACK_DELETED
 import ir.mariaplayer.playback.EXTRA_DELETED_TRACK_ID
+import ir.mariaplayer.playback.EXTRA_DELETED_TRACK_IDS
 import ir.mariaplayer.playback.EXTRA_DELETED_URI
+import ir.mariaplayer.playback.EXTRA_DELETED_URIS
 import ir.mariaplayer.playback.LocalPlaybackRepository
 import ir.mariaplayer.playback.NowPlayingBar
 import ir.mariaplayer.playback.NowPlayingScreen
@@ -202,9 +205,18 @@ private fun AppRoot(
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, i: Intent?) {
                 if (i?.action == ACTION_TRACK_DELETED) {
-                    val deletedUri = i.getStringExtra(EXTRA_DELETED_URI)
-                    val tid = i.getLongExtra(EXTRA_DELETED_TRACK_ID, -1L)
-                    viewModel.onTrackDeletedBroadcast(deletedUri, tid)
+                    val multiUris = i.getStringArrayListExtra(EXTRA_DELETED_URIS)
+                    val multiIds = i.getLongArrayExtra(EXTRA_DELETED_TRACK_IDS)
+                    if (!multiUris.isNullOrEmpty() || (multiIds != null && multiIds.isNotEmpty())) {
+                        viewModel.onTracksDeletedBroadcast(
+                            deletedUris = multiUris.orEmpty(),
+                            trackIds = multiIds?.filter { it > 0L }?.toSet() ?: emptySet(),
+                        )
+                    } else {
+                        val deletedUri = i.getStringExtra(EXTRA_DELETED_URI)
+                        val tid = i.getLongExtra(EXTRA_DELETED_TRACK_ID, -1L)
+                        viewModel.onTrackDeletedBroadcast(deletedUri, tid)
+                    }
                 }
             }
         }
@@ -273,31 +285,60 @@ private fun AppRoot(
     }
 
     collectionToEdit?.let { coll ->
-        CollectionRuleEditor(
-            title = s.editSmartListTitle,
-            initialLabel = coll.label,
-            initialRule = coll.rule,
-            initialExclude = coll.excludeFromOthers,
-            allTracks = uiState.tracks,
-            confirmLabel = s.saveLabel,
-            onDismiss = { collectionToEdit = null },
-            onSave = { label, rule, exclude ->
-                viewModel.updateCollection(coll.id, label, rule, exclude)
-                collectionToEdit = null
-            },
-            onDelete = if (!coll.isSystem) {
-                {
-                    viewModel.deleteCollection(coll.id)
+        if (coll.id == CollectionRepository.ALL_ID || coll.id == CollectionRepository.TRASH_ID) {
+            var renameLabel by remember(coll.id) { mutableStateOf(coll.displayLabel(s)) }
+            AlertDialog(
+                onDismissRequest = { collectionToEdit = null },
+                title = { Text(s.editSmartListTitle, fontWeight = FontWeight.Bold) },
+                text = {
+                    OutlinedTextField(
+                        value = renameLabel,
+                        onValueChange = { renameLabel = it },
+                        singleLine = true,
+                        label = { Text(s.listNameLabel) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = renameLabel.isNotBlank(),
+                        onClick = {
+                            viewModel.updateCollection(coll.id, renameLabel.trim(), CollectionRule.All, false)
+                            collectionToEdit = null
+                        },
+                    ) { Text(s.saveLabel) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { collectionToEdit = null }) { Text(s.cancelLabel) }
+                },
+            )
+        } else {
+            CollectionRuleEditor(
+                title = s.editSmartListTitle,
+                initialLabel = coll.label,
+                initialRule = coll.rule,
+                initialExclude = coll.excludeFromOthers,
+                allTracks = uiState.tracks,
+                confirmLabel = s.saveLabel,
+                onDismiss = { collectionToEdit = null },
+                onSave = { label, rule, exclude ->
+                    viewModel.updateCollection(coll.id, label, rule, exclude)
                     collectionToEdit = null
-                }
-            } else null,
-            pinnedCount = coll.pinnedTrackIds.size,
-            excludedCount = coll.excludedTrackIds.size,
-            onResetOverrides = {
-                viewModel.clearCollectionOverrides(coll.id)
-                collectionToEdit = coll.copy(pinnedTrackIds = emptySet(), excludedTrackIds = emptySet())
-            },
-        )
+                },
+                onDelete = if (!coll.isSystem) {
+                    {
+                        viewModel.deleteCollection(coll.id)
+                        collectionToEdit = null
+                    }
+                } else null,
+                pinnedCount = coll.pinnedTrackIds.size,
+                excludedCount = coll.excludedTrackIds.size,
+                onResetOverrides = {
+                    viewModel.clearCollectionOverrides(coll.id)
+                    collectionToEdit = coll.copy(pinnedTrackIds = emptySet(), excludedTrackIds = emptySet())
+                },
+            )
+        }
     }
 
     if (showManageTabsDialog) {
@@ -396,7 +437,8 @@ private fun AppRoot(
                     onAddCollection = { showNewCollectionDialog = true },
                     onEditCollection = { collectionToEdit = it },
                     onRemoveFromCollection = { collId, ids ->
-                        val tabName = uiState.collections.firstOrNull { it.id == collId }?.label.orEmpty()
+                        val tabName = uiState.collections.firstOrNull { it.id == collId }
+                            ?.displayLabel(s).orEmpty()
                         viewModel.removeTracksFromCollection(collId, ids)
                         Toast.makeText(
                             context,
@@ -433,8 +475,25 @@ private fun AppRoot(
                         Toast.makeText(context, s.allRestoredToast, Toast.LENGTH_SHORT).show()
                     },
                     onEmptyTrash = {
-                        viewModel.emptyTrash()
-                        Toast.makeText(context, s.trashEmptiedToast, Toast.LENGTH_SHORT).show()
+                        val trashedTracks = uiState.tracks
+                            ?.filter { it.id in uiState.trashedIds }
+                            .orEmpty()
+                        if (trashedTracks.isEmpty()) {
+                            viewModel.emptyTrash()
+                            Toast.makeText(context, s.trashEmptiedToast, Toast.LENGTH_SHORT).show()
+                        } else {
+                            context.startActivity(Intent(context, DeleteActivity::class.java).apply {
+                                putStringArrayListExtra(
+                                    DeleteActivity.EXTRA_URIS,
+                                    ArrayList(trashedTracks.map { it.contentUri }),
+                                )
+                                putExtra(
+                                    DeleteActivity.EXTRA_TRACK_IDS,
+                                    trashedTracks.map { it.id }.toLongArray(),
+                                )
+                                putExtra(DeleteActivity.EXTRA_BATCH_DONE_MSG, s.trashEmptiedToast)
+                            })
+                        }
                     },
                     onBulkTrash = { ids ->
                         viewModel.trashTracks(ids)
@@ -445,7 +504,12 @@ private fun AppRoot(
         }
 
         pendingTrackForPlaylist?.let { pending ->
-            AddToPlaylistSheet(listOf(pending), scope) { pendingTrackForPlaylist = null }
+            AddToPlaylistSheet(
+                tracks = listOf(pending),
+                workScope = scope,
+                allTracks = uiState.tracks,
+                trashedIds = uiState.trashedIds,
+            ) { pendingTrackForPlaylist = null }
         }
     }
 }
@@ -608,11 +672,15 @@ private fun LibraryScreen(
     val canRemoveFromTab = uiState.selectedCollectionId != CollectionRepository.ALL_ID &&
         uiState.selectedCollectionId != CollectionRepository.TRASH_ID
 
+    val trashedCount = remember(uiState.tracks, uiState.trashedIds) {
+        uiState.tracks?.count { it.id in uiState.trashedIds } ?: uiState.trashedIds.size
+    }
+
     if (showEmptyTrashDialog) {
         AlertDialog(
             onDismissRequest = { showEmptyTrashDialog = false },
             title = { Text(s.emptyTrashTitle) },
-            text = { Text(s.emptyTrashBody(visible?.size ?: 0)) },
+            text = { Text(s.emptyTrashBody(trashedCount)) },
             confirmButton = {
                 TextButton(onClick = {
                     showEmptyTrashDialog = false
@@ -648,7 +716,12 @@ private fun LibraryScreen(
     if (showBulkAddDialog) {
         val selectedTracks = visible?.filter { it.id in selectedIds } ?: emptyList()
         if (selectedTracks.isNotEmpty()) {
-            AddToPlaylistSheet(selectedTracks, scope) {
+            AddToPlaylistSheet(
+                tracks = selectedTracks,
+                workScope = scope,
+                allTracks = uiState.tracks,
+                trashedIds = uiState.trashedIds,
+            ) {
                 showBulkAddDialog = false
                 selectionMode = false
                 selectedIds = emptySet()
@@ -734,47 +807,62 @@ private fun LibraryScreen(
                                         selectionMode = false
                                         selectedIds = emptySet()
                                     },
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
                                     modifier = Modifier.testTag("selection_remove_from_tab"),
                                 ) {
                                     Text(
                                         s.removeFromListAction,
                                         color = MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
-                            IconButton(onClick = { showBulkDeleteDialog = true }) {
+                            IconButton(
+                                onClick = { showBulkDeleteDialog = true },
+                                modifier = Modifier.minimumInteractiveComponentSize().size(40.dp),
+                            ) {
                                 Icon(
                                     painterResource(R.drawable.ic_delete),
                                     s.deleteLabel,
                                     tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
-                            IconButton(onClick = { showBulkAddDialog = true }) {
+                            IconButton(
+                                onClick = { showBulkAddDialog = true },
+                                modifier = Modifier.minimumInteractiveComponentSize().size(40.dp),
+                            ) {
                                 Icon(
                                     painterResource(R.drawable.ic_playlist),
                                     s.addToPlaylistTitle,
                                     tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
-                            IconButton(onClick = {
-                                val selected = visible?.filter { it.id in selectedIds } ?: emptyList()
-                                if (selected.isNotEmpty()) {
-                                    val uris = ArrayList(selected.map { Uri.parse(it.contentUri) })
-                                    val share = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                                        type = "audio/*"
-                                        putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            IconButton(
+                                onClick = {
+                                    val selected = visible?.filter { it.id in selectedIds } ?: emptyList()
+                                    if (selected.isNotEmpty()) {
+                                        val uris = ArrayList(selected.map { Uri.parse(it.contentUri) })
+                                        val share = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                                            type = "audio/*"
+                                            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(share, s.shareTracksTitle(selected.size)))
+                                        selectionMode = false
+                                        selectedIds = emptySet()
                                     }
-                                    context.startActivity(Intent.createChooser(share, s.shareTracksTitle(selected.size)))
-                                    selectionMode = false
-                                    selectedIds = emptySet()
-                                }
-                            }) {
+                                },
+                                modifier = Modifier.minimumInteractiveComponentSize().size(40.dp),
+                            ) {
                                 Icon(
                                     painterResource(R.drawable.ic_share),
                                     "Share",
                                     tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                         },
@@ -1299,6 +1387,11 @@ private fun LibraryScreen(
                                                 deleteIsPermanent = isTrashTab,
                                                 restoreMode = isTrashTab,
                                                 onRestoreClick = { onRestoreRequest(t) },
+                                                onRemoveFromTabClick = if (canRemoveFromTab &&
+                                                    uiState.selectedCollectionId != CollectionRepository.FAVORITES_ID
+                                                ) {
+                                                    { onRemoveFromCollection(uiState.selectedCollectionId, setOf(t.id)) }
+                                                } else null,
                                                 onClick = {
                                                     if (selectionMode) {
                                                         val next = if (t.id in selectedIds) selectedIds - t.id else selectedIds + t.id

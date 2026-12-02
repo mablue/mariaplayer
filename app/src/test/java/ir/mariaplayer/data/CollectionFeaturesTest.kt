@@ -87,4 +87,78 @@ class CollectionFeaturesTest {
             }
         }
     }
+
+    @Test
+    fun allCollectionAlwaysShowsAllNonTrashedTracksAndLocalizesDefaultLabel() {
+        val t1 = track(1L, durationMs = 60_000L)
+        val t2 = track(2L, durationMs = 120_000L)
+        val t3 = track(3L, durationMs = 180_000L)
+
+        // Even if corrupted rule or excludedTrackIds exist on ALL_ID, resolveTracks ignores them and excludeIds
+        val allColl = Collection(
+            id = CollectionRepository.ALL_ID,
+            label = "All",
+            rule = CollectionRule.Manual(emptyList()),
+            isSystem = true,
+            excludeFromOthers = true,
+            excludedTrackIds = setOf(1L),
+        )
+        val resolved = CollectionRepository.resolveTracks(
+            allTracks = listOf(t1, t2, t3),
+            collection = allColl,
+            trashedIds = setOf(3L),
+            excludeIds = setOf(1L, 2L),
+        )
+        assertEquals(listOf(1L, 2L), resolved.map { it.id })
+        assertEquals("همه", allColl.displayLabel(PersianStrings))
+        assertEquals("All", allColl.displayLabel(EnglishStrings))
+
+        val renamed = allColl.copy(label = "کل موزیک‌ها")
+        assertEquals("کل موزیک‌ها", renamed.displayLabel(PersianStrings))
+    }
+
+    @Test
+    fun userExplicitInclusionAndManualPlaylistsOverrideExcludeFromOthers() {
+        val t1 = track(1L, durationMs = 60_000L)
+        val t2 = track(2L, durationMs = 60_000L)
+        val tracks = listOf(t1, t2)
+
+        val partition = Collection(
+            id = "music",
+            label = "🎵",
+            rule = CollectionRule.Duration(maxMs = 300_000L),
+            excludeFromOthers = true,
+        )
+        val excluded = CollectionRepository.computeExcludedIds(tracks, listOf(partition))
+        assertEquals(setOf(1L, 2L), excluded)
+
+        // Smart playlist with t2 pinned by user -> t2 appears, auto-matched t1 stays excluded
+        val smartWithPin = Collection(
+            id = "user_smart",
+            label = "Short",
+            rule = CollectionRule.Duration(maxMs = 300_000L),
+            pinnedTrackIds = setOf(2L),
+        )
+        assertEquals(
+            listOf(2L),
+            CollectionRepository.resolveTracks(tracks, smartWithPin, excludeIds = excluded).map { it.id },
+        )
+
+        // Manual playlist with t1 added by user -> t1 appears despite partition's excludeFromOthers
+        val manual = Collection(
+            id = "user_manual",
+            label = "My Mix",
+            rule = CollectionRule.Manual(listOf(1L)),
+        )
+        assertEquals(
+            listOf(1L),
+            CollectionRepository.resolveTracks(tracks, manual, excludeIds = excluded).map { it.id },
+        )
+
+        // Removing t1 from manual/excludedTrackIds hides it even if pinned or matched
+        val excludedLocal = smartWithPin.copy(excludedTrackIds = setOf(2L))
+        assertTrue(
+            CollectionRepository.resolveTracks(tracks, excludedLocal, excludeIds = excluded).isEmpty()
+        )
+    }
 }

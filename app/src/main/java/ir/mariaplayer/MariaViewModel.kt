@@ -223,17 +223,21 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         val inCollection = if (tracks == null) null else {
-            val ownExcluded = if (selectedColl?.excludeFromOthers == true) {
-                val ownIds = CollectionRepository.resolveTracks(
-                    tracks, selectedColl, trashed, blacklisted, emptySet()
-                ).mapTo(HashSet()) { it.id }
-                excludedIds - ownIds
-            } else excludedIds
+            val ownExcluded = when {
+                selectedColl?.id == CollectionRepository.ALL_ID -> emptySet()
+                selectedColl?.excludeFromOthers == true -> {
+                    val ownIds = CollectionRepository.resolveTracks(
+                        tracks, selectedColl, trashed, blacklisted, emptySet()
+                    ).mapTo(HashSet()) { it.id }
+                    excludedIds - ownIds
+                }
+                else -> excludedIds
+            }
 
             selectedColl?.let {
                 CollectionRepository.resolveTracks(tracks, it, trashed, blacklisted, ownExcluded)
             } ?: tracks.filter {
-                it.id !in trashed && it.id !in blacklisted && it.id !in ownExcluded
+                it.id !in trashed && it.id !in blacklisted
             }
         }
 
@@ -268,12 +272,16 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
 
         val counts = if (tracks == null) emptyMap() else {
             collections.associate { c ->
-                val ownExcl = if (c.excludeFromOthers) {
-                    val ownIds = CollectionRepository.resolveTracks(
-                        tracks, c, trashed, blacklisted, emptySet()
-                    ).mapTo(HashSet()) { it.id }
-                    excludedIds - ownIds
-                } else excludedIds
+                val ownExcl = when {
+                    c.id == CollectionRepository.ALL_ID -> emptySet()
+                    c.excludeFromOthers -> {
+                        val ownIds = CollectionRepository.resolveTracks(
+                            tracks, c, trashed, blacklisted, emptySet()
+                        ).mapTo(HashSet()) { it.id }
+                        excludedIds - ownIds
+                    }
+                    else -> excludedIds
+                }
                 c.id to CollectionRepository.resolveTracks(
                     tracks, c, trashed, blacklisted, ownExcl
                 ).size
@@ -518,12 +526,22 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onTrackDeletedBroadcast(deletedUri: String?, trackId: Long) {
-        if (deletedUri != null) {
-            rawTracksFlow.value = rawTracksFlow.value?.filterNot { it.contentUri == deletedUri }
+        onTracksDeletedBroadcast(
+            deletedUris = listOfNotNull(deletedUri),
+            trackIds = if (trackId > 0L) setOf(trackId) else emptySet(),
+        )
+    }
+
+    fun onTracksDeletedBroadcast(deletedUris: List<String>, trackIds: Set<Long>) {
+        if (deletedUris.isNotEmpty() || trackIds.isNotEmpty()) {
+            val uriSet = deletedUris.toHashSet()
+            rawTracksFlow.value = rawTracksFlow.value?.filterNot {
+                it.contentUri in uriSet || it.id in trackIds
+            }
         }
-        if (trackId > 0L) {
+        if (trackIds.isNotEmpty()) {
             viewModelScope.launch {
-                CollectionRepository.permanentDelete(getApplication(), trackId)
+                CollectionRepository.permanentDeleteMultiple(getApplication(), trackIds)
             }
         }
     }

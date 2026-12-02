@@ -104,6 +104,7 @@ fun GlassTrackRow(
     restoreMode: Boolean = false,
     onRestoreClick: (() -> Unit)? = null,
     deleteIsPermanent: Boolean = false,
+    onRemoveFromTabClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val strings = LocalStrings.current
@@ -265,6 +266,20 @@ fun GlassTrackRow(
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
                             modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+
+                if (!restoreMode && onRemoveFromTabClick != null) {
+                    IconButton(
+                        onClick = onRemoveFromTabClick,
+                        modifier = Modifier.minimumInteractiveComponentSize().size(36.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_close),
+                            contentDescription = strings.removeFromListAction,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }

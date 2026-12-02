@@ -898,12 +898,30 @@ private suspend fun runAllTests(
     // C41b: resolveTracks with excludeIds
     // ═══════════════════════════════════════════════════════
 
-    test("Resolve: excludeIds removes tracks") {
+    test("Resolve: excludeIds removes tracks from smart tabs") {
         val t1 = mkTrack(1L); val t2 = mkTrack(2L); val t3 = mkTrack(3L)
-        val c = Collection("all", "All", CollectionRule.All, isSystem = true)
+        val c = Collection("user_1", "Smart", CollectionRule.Duration(maxMs = 600_000L))
         val got = CollectionRepository.resolveTracks(listOf(t1, t2, t3), c,
             excludeIds = setOf(2L))
         if (got.map { it.id } != listOf(1L, 3L)) throw IllegalStateException("got=${got.map { it.id }}")
+        "ok"
+    }
+    test("Resolve: All ignores excludeIds & overrides") {
+        val t1 = mkTrack(1L); val t2 = mkTrack(2L); val t3 = mkTrack(3L)
+        val all = Collection(CollectionRepository.ALL_ID, "All", CollectionRule.Manual(emptyList()),
+            isSystem = true, excludedTrackIds = setOf(1L))
+        val got = CollectionRepository.resolveTracks(listOf(t1, t2, t3), all,
+            excludeIds = setOf(2L))
+        if (got.map { it.id } != listOf(1L, 2L, 3L)) throw IllegalStateException("got=${got.map { it.id }}")
+        "ok"
+    }
+    test("Resolve: user pin overrides excludeIds") {
+        val t1 = mkTrack(1L); val t2 = mkTrack(2L)
+        val c = Collection("user_2", "Smart", CollectionRule.Duration(maxMs = 600_000L),
+            pinnedTrackIds = setOf(2L))
+        val got = CollectionRepository.resolveTracks(listOf(t1, t2), c,
+            excludeIds = setOf(1L, 2L))
+        if (got.map { it.id } != listOf(2L)) throw IllegalStateException("got=${got.map { it.id }}")
         "ok"
     }
     test("Resolve: Trash ignores excludeIds") {
@@ -916,7 +934,7 @@ private suspend fun runAllTests(
     }
     test("Resolve: blacklist + exclude both apply") {
         val t1 = mkTrack(1L); val t2 = mkTrack(2L); val t3 = mkTrack(3L); val t4 = mkTrack(4L)
-        val c = Collection("all", "All", CollectionRule.All)
+        val c = Collection("user_custom", "Custom", CollectionRule.All)
         val got = CollectionRepository.resolveTracks(listOf(t1, t2, t3, t4), c,
             blacklistedIds = setOf(2L), excludeIds = setOf(3L))
         if (got.map { it.id } != listOf(1L, 4L)) throw IllegalStateException("got=${got.map { it.id }}")

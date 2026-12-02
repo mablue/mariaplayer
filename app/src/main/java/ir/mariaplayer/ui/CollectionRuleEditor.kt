@@ -75,19 +75,19 @@ fun CollectionRuleEditor(
             SmartPreset(
                 strings.presetShort,
                 strings.presetShort,
-                "AND",
+                "OR",
                 listOf(CollectionRule.Duration(maxMs = 3 * 60_000L)),
             ),
             SmartPreset(
                 strings.presetPodcast,
                 strings.presetPodcast,
-                "AND",
+                "OR",
                 listOf(CollectionRule.Duration(minMs = 15 * 60_000L)),
             ),
             SmartPreset(
                 strings.presetRemix,
                 strings.presetRemix,
-                "AND",
+                "OR",
                 listOf(CollectionRule.Pattern("remix|live|acoustic")),
             ),
         )
@@ -96,14 +96,18 @@ fun CollectionRuleEditor(
     var label by remember { mutableStateOf(initialLabel) }
     var exclude by remember { mutableStateOf(initialExclude) }
     var combinator by remember {
-        mutableStateOf(if (initialRule is CollectionRule.Or) "OR" else "AND")
+        mutableStateOf(if (initialRule is CollectionRule.And) "AND" else "OR")
     }
     var conditions by remember {
         mutableStateOf(
             when (initialRule) {
-                is CollectionRule.And -> initialRule.rules
-                is CollectionRule.Or -> initialRule.rules
+                is CollectionRule.And ->
+                    initialRule.rules.filterNot { it is CollectionRule.Manual && it.trackIds.isEmpty() }
+                is CollectionRule.Or ->
+                    initialRule.rules.filterNot { it is CollectionRule.Manual && it.trackIds.isEmpty() }
                 is CollectionRule.All -> emptyList()
+                is CollectionRule.Manual ->
+                    if (initialRule.trackIds.isEmpty()) emptyList() else listOf(initialRule)
                 else -> listOf(initialRule)
             }
         )
@@ -227,6 +231,13 @@ fun CollectionRuleEditor(
                 }
 
                 AddConditionButton(strings) { newCond -> conditions = conditions + newCond }
+                if (conditions.isEmpty()) {
+                    Text(
+                        strings.condManualHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
 
                 Spacer(Modifier.height(10.dp))
                 Text(

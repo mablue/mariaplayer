@@ -21,6 +21,13 @@ data class Collection(
 
     val isParametric: Boolean
         get() = rule !is CollectionRule.Manual && rule !is CollectionRule.All
+
+    fun displayLabel(strings: ir.mariaplayer.i18n.AppStrings): String =
+        if (id == CollectionRepository.ALL_ID && (label == "All" || label.isBlank())) {
+            strings.allTabLabel
+        } else {
+            label
+        }
 }
 
 sealed interface CollectionRule {
