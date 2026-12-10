@@ -1,7 +1,9 @@
 package ir.mariaplayer.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -14,17 +16,35 @@ import org.json.JSONObject
 private val Context.dataStore by preferencesDataStore(name = "playback")
 
 data class ResumeState(val trackId: Long?, val positionMs: Long)
+data class PlaybackModes(val shuffleEnabled: Boolean = false, val repeatMode: Int = 2)
 
 object PlaybackPrefs {
     private val KEY_TRACK = longPreferencesKey("last_track_id")
     private val KEY_POS   = longPreferencesKey("last_position_ms")
     private val KEY_POSITIONS = stringPreferencesKey("track_positions")
+    private val KEY_SHUFFLE = booleanPreferencesKey("shuffle_enabled")
+    private val KEY_REPEAT  = intPreferencesKey("repeat_mode")
     private const val MAX_ENTRIES = 500
 
     fun observe(context: Context): Flow<ResumeState> =
         context.dataStore.data.map { p ->
             ResumeState(p[KEY_TRACK], p[KEY_POS] ?: 0L)
         }
+
+    suspend fun readModes(context: Context): PlaybackModes {
+        val p = context.dataStore.data.first()
+        return PlaybackModes(
+            shuffleEnabled = p[KEY_SHUFFLE] ?: false,
+            repeatMode = p[KEY_REPEAT] ?: 2,
+        )
+    }
+
+    suspend fun saveModes(context: Context, shuffleEnabled: Boolean, repeatMode: Int) {
+        context.dataStore.edit { p ->
+            p[KEY_SHUFFLE] = shuffleEnabled
+            p[KEY_REPEAT] = repeatMode
+        }
+    }
 
     suspend fun read(context: Context): ResumeState =
         observe(context).first()

@@ -1,14 +1,11 @@
 package ir.mariaplayer.playback
 
 import android.graphics.Bitmap
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,30 +15,28 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -49,20 +44,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
@@ -73,7 +66,6 @@ import ir.mariaplayer.data.Track
 import ir.mariaplayer.data.TrackBookmark
 import ir.mariaplayer.i18n.LocalStrings
 import java.util.Locale
-import kotlin.math.roundToInt
 
 @Composable
 fun NowPlayingScreen(
@@ -90,7 +82,21 @@ fun NowPlayingScreen(
     onRemoveBookmark: (Long, Long) -> Unit = { _, _ -> },
     onAddToPlaylist: ((Track) -> Unit)? = null,
 ) {
-    if (controller == null) { onClose(); return }
+    val onBg = MaterialTheme.colorScheme.onBackground
+    val onMuted = MaterialTheme.colorScheme.onSurfaceVariant
+
+    if (controller == null) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            contentColor = onBg,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        }
+        return
+    }
     val repo = LocalPlaybackRepository.current ?: run { onClose(); return }
     val state by repo.state.collectAsState()
     val s = LocalStrings.current
@@ -117,89 +123,18 @@ fun NowPlayingScreen(
     var speedMenuOpen by remember { mutableStateOf(false) }
     var sleepMenuOpen by remember { mutableStateOf(false) }
     var bookmarkDialogOpen by remember { mutableStateOf(false) }
-    var newBookmarkLabel by remember { mutableStateOf("") }
 
     if (bookmarkDialogOpen && currentTrack != null) {
-        AlertDialog(
-            onDismissRequest = { bookmarkDialogOpen = false },
-            title = { Text(s.bookmarksTitle) },
-            text = {
-                Column(Modifier.fillMaxWidth()) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OutlinedTextField(
-                            value = newBookmarkLabel,
-                            onValueChange = { newBookmarkLabel = it },
-                            singleLine = true,
-                            label = { Text(s.bookmarkTimeLabel(formatNowTime(state.positionMs))) },
-                            placeholder = { Text(s.bookmarkPlaceholder) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        TextButton(
-                            onClick = {
-                                onAddBookmark(currentTrack.id, state.positionMs, newBookmarkLabel)
-                                newBookmarkLabel = ""
-                            },
-                        ) { Text(s.bookmarkAdd) }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    if (bookmarks.isEmpty()) {
-                        Text(
-                            s.bookmarksEmpty,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        bookmarks.forEach { bm ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        repo.seekTo(bm.positionMs)
-                                        bookmarkDialogOpen = false
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    formatNowTime(bm.positionMs),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    bm.label,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                IconButton(
-                                    onClick = { onRemoveBookmark(currentTrack.id, bm.id) },
-                                    modifier = Modifier.minimumInteractiveComponentSize().size(32.dp),
-                                ) {
-                                    Icon(
-                                        painterResource(R.drawable.ic_close),
-                                        contentDescription = s.deleteLabel,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { bookmarkDialogOpen = false }) { Text(s.closeLabel) }
-            },
+        BookmarksDialog(
+            trackId = currentTrack.id,
+            positionMs = state.positionMs,
+            bookmarks = bookmarks,
+            onAddBookmark = onAddBookmark,
+            onRemoveBookmark = onRemoveBookmark,
+            onSeekTo = { repo.seekTo(it) },
+            onDismiss = { bookmarkDialogOpen = false },
         )
     }
-
-    val onBg = MaterialTheme.colorScheme.onBackground
-    val onMuted = MaterialTheme.colorScheme.onSurfaceVariant
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -226,7 +161,7 @@ fun NowPlayingScreen(
                     .widthIn(max = 560.dp)
                     .align(Alignment.Center)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 22.dp, vertical = 8.dp),
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Row(
@@ -250,6 +185,8 @@ fun NowPlayingScreen(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = onBg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                     if (currentTrack != null && onAddToPlaylist != null) {
@@ -283,10 +220,22 @@ fun NowPlayingScreen(
                                 else onBg.copy(alpha = 0.85f),
                             )
                         }
+                        IconButton(
+                            onClick = { onDeleteRequest(currentTrack) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("now_playing_trash"),
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_delete),
+                                contentDescription = s.trashButton,
+                                tint = MaterialTheme.colorScheme.error.copy(alpha = 0.88f),
+                            )
+                        }
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
 
                 Surface(
                     shape = RoundedCornerShape(26.dp),
@@ -294,7 +243,8 @@ fun NowPlayingScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     shadowElevation = 10.dp,
                     modifier = Modifier
-                        .fillMaxWidth(0.74f)
+                        .fillMaxWidth(0.68f)
+                        .widthIn(max = 260.dp)
                         .aspectRatio(1f),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -321,7 +271,7 @@ fun NowPlayingScreen(
                             ) {
                                 Text(
                                     state.title.take(1).uppercase().ifBlank { "♪" },
-                                    fontSize = 72.sp,
+                                    fontSize = 68.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
                                 )
@@ -330,7 +280,7 @@ fun NowPlayingScreen(
                     }
                 }
 
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(16.dp))
 
                 Text(
                     state.title.ifBlank { "—" },
@@ -353,7 +303,7 @@ fun NowPlayingScreen(
                     )
                 }
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(14.dp))
 
                 SeekBarWithMarkers(
                     positionMs = state.positionMs,
@@ -364,408 +314,332 @@ fun NowPlayingScreen(
                     onSeek = { repo.seekTo(it) },
                 )
 
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        formatNowTime(state.positionMs),
-                        fontSize = 12.sp,
-                        color = onMuted,
-                    )
-                    if (state.abStartMs != null) {
-                        val abLabel = if (state.abEndMs != null) {
-                            "A-B: ${formatNowTime(state.abStartMs!!)} ↔ ${formatNowTime(state.abEndMs!!)}"
-                        } else {
-                            s.abSetA(formatNowTime(state.abStartMs!!))
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            formatClockTime(state.positionMs),
+                            fontSize = 12.sp,
+                            color = onMuted,
+                        )
+                        if (state.abStartMs != null) {
+                            val abLabel = if (state.abEndMs != null) {
+                                "A-B: ${formatClockTime(state.abStartMs!!)} ↔ ${formatClockTime(state.abEndMs!!)}"
+                            } else {
+                                s.abSetA(formatClockTime(state.abStartMs!!))
+                            }
+                            Text(
+                                abLabel,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.tertiary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
                         Text(
-                            abLabel,
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.tertiary,
-                            fontWeight = FontWeight.SemiBold,
+                            formatClockTime(state.durationMs),
+                            fontSize = 12.sp,
+                            color = onMuted,
                         )
                     }
-                    Text(
-                        formatNowTime(state.durationMs),
-                        fontSize = 12.sp,
-                        color = onMuted,
-                    )
+
+                    Spacer(Modifier.height(14.dp))
+
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = { repo.toggleShuffle(allTracks ?: emptyList()) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("now_playing_shuffle"),
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_shuffle),
+                                contentDescription = s.shuffleDesc,
+                                tint = if (state.shuffleEnabled) MaterialTheme.colorScheme.primary
+                                else onMuted,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { repo.skipPrevious() },
+                            enabled = state.hasPrev,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("now_playing_prev"),
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_skip_previous),
+                                contentDescription = "Previous track",
+                                tint = onBg.copy(alpha = if (state.hasPrev) 1f else 0.3f),
+                                modifier = Modifier.size(30.dp),
+                            )
+                        }
+                        SeekStepButton(
+                            seconds = -15,
+                            sizeDp = 54.dp,
+                            onClick = { repo.seekRelative(-15_000L) },
+                            contentDescription = "Rewind 15 seconds",
+                            modifier = Modifier.testTag("now_playing_rew15"),
+                        )
+
+                        Box(
+                            Modifier
+                                .size(68.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                                .clickable { repo.togglePlayPause() }
+                                .testTag("now_playing_play_pause"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painterResource(
+                                    if (state.isPlaying) R.drawable.ic_pause
+                                    else R.drawable.ic_play_arrow
+                                ),
+                                contentDescription = if (state.isPlaying) "Pause" else "Play",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(36.dp),
+                            )
+                        }
+
+                        SeekStepButton(
+                            seconds = 30,
+                            sizeDp = 54.dp,
+                            onClick = { repo.seekRelative(30_000L) },
+                            contentDescription = "Forward 30 seconds",
+                            modifier = Modifier.testTag("now_playing_fwd30"),
+                        )
+                        IconButton(
+                            onClick = { repo.skipNext() },
+                            enabled = state.hasNext,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("now_playing_next"),
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_skip_next),
+                                contentDescription = "Next track",
+                                tint = onBg.copy(alpha = if (state.hasNext) 1f else 0.3f),
+                                modifier = Modifier.size(30.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { repo.cycleRepeatMode() },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("now_playing_repeat"),
+                        ) {
+                            val repIcon = if (state.repeatMode == Player.REPEAT_MODE_ONE) {
+                                R.drawable.ic_repeat_one
+                            } else {
+                                R.drawable.ic_repeat
+                            }
+                            val repTint = if (state.repeatMode == Player.REPEAT_MODE_OFF) {
+                                onMuted.copy(alpha = 0.4f)
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            }
+                            Icon(
+                                painterResource(repIcon),
+                                contentDescription = "Repeat mode",
+                                tint = repTint,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
                 }
 
                 Spacer(Modifier.height(18.dp))
 
-                Row(
+                // Non-scrolling 2x3 action grid: every tool visible at a glance with icon + label
+                Column(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    IconButton(
-                        onClick = { repo.toggleShuffle(allTracks ?: emptyList()) },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("now_playing_shuffle"),
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            painterResource(R.drawable.ic_shuffle),
-                            contentDescription = s.shuffleDesc,
-                            tint = if (state.shuffleEnabled) MaterialTheme.colorScheme.primary
-                            else onMuted,
-                            modifier = Modifier.size(22.dp),
+                        PlayerActionTile(
+                            iconRes = R.drawable.ic_lyrics,
+                            label = s.lyricsButton,
+                            active = false,
+                            onClick = onLyricsClick,
+                            modifier = Modifier.weight(1f).testTag("now_playing_lyrics"),
                         )
-                    }
-                    IconButton(
-                        onClick = { repo.skipPrevious() },
-                        enabled = state.hasPrev,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("now_playing_prev"),
-                    ) {
-                        Icon(
-                            painterResource(R.drawable.ic_skip_previous),
-                            contentDescription = "Previous track",
-                            tint = onBg.copy(alpha = if (state.hasPrev) 1f else 0.3f),
-                            modifier = Modifier.size(32.dp),
-                        )
-                    }
-                    IconButton(
-                        onClick = { repo.seekRelative(-15_000L) },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("now_playing_rew15"),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                painterResource(R.drawable.ic_replay), "-15s",
-                                tint = onBg, modifier = Modifier.size(28.dp),
+
+                        Box(Modifier.weight(1f)) {
+                            val speedStr = String.format(Locale.US, "%.2gx", state.playbackSpeed)
+                            PlayerActionTile(
+                                iconRes = R.drawable.ic_speed,
+                                label = s.speedLabel(speedStr),
+                                active = kotlin.math.abs(state.playbackSpeed - 1.0f) > 0.02f,
+                                onClick = { speedMenuOpen = true },
+                                modifier = Modifier.fillMaxWidth().testTag("now_playing_speed"),
                             )
-                            Text("15", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = onBg)
+                            DropdownMenu(
+                                expanded = speedMenuOpen,
+                                onDismissRequest = { speedMenuOpen = false },
+                            ) {
+                                listOf(0.75f, 0.9f, 1.0f, 1.15f, 1.25f, 1.5f, 2.0f).forEach { sp ->
+                                    DropdownMenuItem(
+                                        text = { Text(String.format(Locale.US, "%.2gx", sp)) },
+                                        onClick = {
+                                            repo.setPlaybackSpeed(sp)
+                                            speedMenuOpen = false
+                                        },
+                                    )
+                                }
+                            }
                         }
-                    }
 
-                    Box(
-                        Modifier
-                            .size(72.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
-                            .clickable { repo.togglePlayPause() }
-                            .testTag("now_playing_play_pause"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painterResource(
-                                if (state.isPlaying) R.drawable.ic_pause
-                                else R.drawable.ic_play_arrow
-                            ),
-                            contentDescription = if (state.isPlaying) "Pause" else "Play",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(38.dp),
-                        )
-                    }
-
-                    IconButton(
-                        onClick = { repo.seekRelative(30_000L) },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("now_playing_fwd30"),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                painterResource(R.drawable.ic_forward), "+30s",
-                                tint = onBg, modifier = Modifier.size(28.dp),
+                        Box(Modifier.weight(1f)) {
+                            val sleepActive = state.sleepRemainingMs != null || state.sleepEndOfTrack
+                            val sleepLabel = when {
+                                state.sleepEndOfTrack -> s.sleepEndOfTrack
+                                state.sleepRemainingMs != null -> {
+                                    val mins = ((state.sleepRemainingMs!! + 59_000L) / 60_000L).coerceAtLeast(1)
+                                    s.sleepMinutesShort(mins.toInt())
+                                }
+                                else -> s.sleepTimerButton
+                            }
+                            PlayerActionTile(
+                                iconRes = R.drawable.ic_sleep_timer,
+                                label = sleepLabel,
+                                active = sleepActive,
+                                onClick = { sleepMenuOpen = true },
+                                modifier = Modifier.fillMaxWidth().testTag("now_playing_sleep"),
                             )
-                            Text("30", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = onBg)
-                        }
-                    }
-                    IconButton(
-                        onClick = { repo.skipNext() },
-                        enabled = state.hasNext,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("now_playing_next"),
-                    ) {
-                        Icon(
-                            painterResource(R.drawable.ic_skip_next),
-                            contentDescription = "Next track",
-                            tint = onBg.copy(alpha = if (state.hasNext) 1f else 0.3f),
-                            modifier = Modifier.size(32.dp),
-                        )
-                    }
-                    IconButton(
-                        onClick = { repo.cycleRepeatMode() },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("now_playing_repeat"),
-                    ) {
-                        val repLabel = when (state.repeatMode) {
-                            Player.REPEAT_MODE_ONE -> "1"
-                            Player.REPEAT_MODE_ALL -> "∞"
-                            else -> "—"
-                        }
-                        Text(
-                            repLabel,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (state.repeatMode == Player.REPEAT_MODE_OFF) {
-                                onMuted
-                            } else MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(20.dp))
-
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val abActive = state.abStartMs != null
-                    ToolPill(
-                        label = when {
-                            state.abEndMs != null -> s.abLoopActive
-                            state.abStartMs != null -> s.abSetBPrompt
-                            else -> s.abLoopButton
-                        },
-                        active = abActive,
-                        onClick = { repo.toggleAbLoopPoint() },
-                    )
-
-                    Box {
-                        val speedStr = String.format(Locale.US, "%.2gx", state.playbackSpeed)
-                        ToolPill(
-                            label = s.speedLabel(speedStr),
-                            active = kotlin.math.abs(state.playbackSpeed - 1.0f) > 0.02f,
-                            onClick = { speedMenuOpen = true },
-                        )
-                        DropdownMenu(
-                            expanded = speedMenuOpen,
-                            onDismissRequest = { speedMenuOpen = false },
-                        ) {
-                            listOf(0.75f, 0.9f, 1.0f, 1.15f, 1.25f, 1.5f, 2.0f).forEach { sp ->
+                            DropdownMenu(
+                                expanded = sleepMenuOpen,
+                                onDismissRequest = { sleepMenuOpen = false },
+                            ) {
                                 DropdownMenuItem(
-                                    text = { Text(String.format(Locale.US, "%.2gx", sp)) },
-                                    onClick = {
-                                        repo.setPlaybackSpeed(sp)
-                                        speedMenuOpen = false
-                                    },
+                                    text = { Text(s.sleepOff) },
+                                    onClick = { repo.setSleepTimerMinutes(null); sleepMenuOpen = false },
                                 )
-                            }
-                        }
-                    }
-
-                    Box {
-                        val sleepActive = state.sleepRemainingMs != null || state.sleepEndOfTrack
-                        val sleepLabel = when {
-                            state.sleepEndOfTrack -> s.sleepEndOfTrack
-                            state.sleepRemainingMs != null -> {
-                                val mins = ((state.sleepRemainingMs!! + 59_000L) / 60_000L).coerceAtLeast(1)
-                                s.sleepMinutesShort(mins.toInt())
-                            }
-                            else -> s.sleepTimerButton
-                        }
-                        ToolPill(
-                            label = sleepLabel,
-                            active = sleepActive,
-                            onClick = { sleepMenuOpen = true },
-                        )
-                        DropdownMenu(
-                            expanded = sleepMenuOpen,
-                            onDismissRequest = { sleepMenuOpen = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(s.sleepOff) },
-                                onClick = { repo.setSleepTimerMinutes(null); sleepMenuOpen = false },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(s.sleepEndOfTrack) },
-                                onClick = { repo.setSleepEndOfTrack(true); sleepMenuOpen = false },
-                            )
-                            listOf(10, 20, 30, 45, 60).forEach { min ->
                                 DropdownMenuItem(
-                                    text = { Text(s.sleepMinutes(min)) },
-                                    onClick = { repo.setSleepTimerMinutes(min); sleepMenuOpen = false },
+                                    text = { Text(s.sleepEndOfTrack) },
+                                    onClick = { repo.setSleepEndOfTrack(true); sleepMenuOpen = false },
                                 )
+                                listOf(10, 20, 30, 45, 60).forEach { min ->
+                                    DropdownMenuItem(
+                                        text = { Text(s.sleepMinutes(min)) },
+                                        onClick = { repo.setSleepTimerMinutes(min); sleepMenuOpen = false },
+                                    )
+                                }
                             }
                         }
                     }
 
-                    if (currentTrack != null) {
-                        ToolPill(
-                            label = if (bookmarks.isEmpty()) s.bookmarksButton else "${s.bookmarksButton} (${bookmarks.size})",
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val abActive = state.abStartMs != null
+                        PlayerActionTile(
+                            iconRes = R.drawable.ic_ab_loop,
+                            label = when {
+                                state.abEndMs != null -> s.abLoopActive
+                                state.abStartMs != null -> s.abSetBPrompt
+                                else -> s.abLoopButton
+                            },
+                            active = abActive,
+                            onClick = { repo.toggleAbLoopPoint() },
+                            modifier = Modifier.weight(1f).testTag("now_playing_ab"),
+                        )
+
+                        PlayerActionTile(
+                            iconRes = R.drawable.ic_bookmark,
+                            label = if (bookmarks.isEmpty()) s.bookmarksButton
+                            else "${s.bookmarksButton} (${bookmarks.size})",
                             active = bookmarks.isNotEmpty(),
+                            enabled = currentTrack != null,
                             onClick = { bookmarkDialogOpen = true },
+                            modifier = Modifier.weight(1f).testTag("now_playing_bookmarks"),
                         )
-                    }
 
-                    ToolPill(
-                        label = s.lyricsButton,
-                        active = false,
-                        onClick = onLyricsClick,
-                    )
-
-                    if (currentTrack != null) {
-                        ToolPill(
+                        PlayerActionTile(
+                            iconRes = R.drawable.ic_delete,
                             label = s.trashButton,
                             active = false,
-                            onClick = { onDeleteRequest(currentTrack) },
+                            destructive = true,
+                            enabled = currentTrack != null,
+                            onClick = { currentTrack?.let(onDeleteRequest) },
+                            modifier = Modifier.weight(1f).testTag("now_playing_trash_tile"),
                         )
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(12.dp))
             }
         }
     }
 }
 
 @Composable
-private fun ToolPill(
+private fun PlayerActionTile(
+    @DrawableRes iconRes: Int,
     label: String,
     active: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    destructive: Boolean = false,
+    enabled: Boolean = true,
 ) {
+    val container = when {
+        active -> MaterialTheme.colorScheme.primaryContainer
+        destructive -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+    }
+    val border = when {
+        active -> MaterialTheme.colorScheme.primary
+        destructive -> MaterialTheme.colorScheme.error.copy(alpha = 0.42f)
+        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+    }
+    val fg = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+        active -> MaterialTheme.colorScheme.onPrimaryContainer
+        destructive -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (active) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-        border = BorderStroke(
-            1.dp,
-            if (active) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.outlineVariant,
-        ),
+        color = container,
+        border = BorderStroke(1.dp, border),
         onClick = onClick,
-        modifier = Modifier.minimumInteractiveComponentSize(),
+        enabled = enabled,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .heightIn(min = 56.dp),
     ) {
-        Text(
-            text = label,
-            color = if (active) MaterialTheme.colorScheme.onPrimaryContainer
-            else MaterialTheme.colorScheme.onSurface,
-            fontSize = 12.sp,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-        )
-    }
-}
-
-@Composable
-private fun SeekBarWithMarkers(
-    positionMs: Long,
-    durationMs: Long,
-    abStartMs: Long?,
-    abEndMs: Long?,
-    bookmarks: List<TrackBookmark>,
-    onSeek: (Long) -> Unit,
-) {
-    var dragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(0f) }
-
-    val activeColor = MaterialTheme.colorScheme.primary
-    val inactiveColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-    val abColor = MaterialTheme.colorScheme.tertiary
-    val bookmarkColor = MaterialTheme.colorScheme.secondary
-
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(38.dp)
-            .pointerInput(durationMs) {
-                detectTapGestures { offset ->
-                    if (durationMs > 0) {
-                        val f = (offset.x / size.width).coerceIn(0f, 1f)
-                        onSeek((f * durationMs).roundToInt().toLong())
-                    }
-                }
-            }
-            .pointerInput(durationMs) {
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        if (durationMs > 0) {
-                            dragging = true
-                            dragFraction = (offset.x / size.width).coerceIn(0f, 1f)
-                        }
-                    },
-                    onDragEnd = {
-                        if (durationMs > 0) {
-                            onSeek((dragFraction * durationMs).toLong())
-                        }
-                        dragging = false
-                    },
-                    onDragCancel = { dragging = false },
-                    onHorizontalDrag = { change, _ ->
-                        change.consume()
-                        if (durationMs > 0) {
-                            dragFraction = (change.position.x / size.width).coerceIn(0f, 1f)
-                        }
-                    },
-                )
-            },
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val cy = size.height / 2f
-            val trackH = 5.dp.toPx()
-            val fraction = when {
-                durationMs <= 0 -> 0f
-                dragging -> dragFraction.coerceIn(0f, 1f)
-                else -> (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
-            }
-
-            // Base track
-            drawRoundRect(
-                color = inactiveColor,
-                topLeft = Offset(0f, cy - trackH / 2f),
-                size = Size(size.width, trackH),
-                cornerRadius = CornerRadius(trackH / 2f, trackH / 2f),
+        Column(
+            Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                painterResource(iconRes),
+                contentDescription = label,
+                tint = fg,
+                modifier = Modifier.size(20.dp),
             )
-
-            // A-B Loop span
-            if (durationMs > 0 && abStartMs != null) {
-                val aX = (abStartMs.toFloat() / durationMs).coerceIn(0f, 1f) * size.width
-                val bX = abEndMs?.let { (it.toFloat() / durationMs).coerceIn(0f, 1f) * size.width }
-                if (bX != null && bX > aX) {
-                    drawRoundRect(
-                        color = abColor.copy(alpha = 0.45f),
-                        topLeft = Offset(aX, cy - trackH),
-                        size = Size(bX - aX, trackH * 2f),
-                        cornerRadius = CornerRadius(trackH, trackH),
-                    )
-                } else {
-                    drawLine(abColor, Offset(aX, cy - 8.dp.toPx()), Offset(aX, cy + 8.dp.toPx()), strokeWidth = 2.dp.toPx())
-                }
-            }
-
-            // Active track
-            val fillW = fraction * size.width
-            if (fillW > 0f) {
-                drawRoundRect(
-                    color = activeColor,
-                    topLeft = Offset(0f, cy - trackH / 2f),
-                    size = Size(fillW, trackH),
-                    cornerRadius = CornerRadius(trackH / 2f, trackH / 2f),
-                )
-            }
-
-            // Bookmark markers
-            if (durationMs > 0) {
-                bookmarks.forEach { bm ->
-                    val x = (bm.positionMs.toFloat() / durationMs).coerceIn(0f, 1f) * size.width
-                    drawCircle(bookmarkColor, radius = 3.5.dp.toPx(), center = Offset(x, cy - 10.dp.toPx()))
-                }
-            }
-
-            // Thumb
-            drawCircle(
-                color = activeColor,
-                radius = if (dragging) 9.dp.toPx() else 7.dp.toPx(),
-                center = Offset(fillW.coerceIn(7.dp.toPx(), (size.width - 7.dp.toPx()).coerceAtLeast(7.dp.toPx())), cy),
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = label,
+                color = fg,
+                fontSize = 11.sp,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
         }
     }
-}
-
-private fun formatNowTime(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    return String.format(Locale.US, "%d:%02d", totalSec / 60L, totalSec % 60L)
 }

@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -49,9 +50,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.session.MediaController
@@ -141,7 +145,7 @@ fun NowPlayingBar(
                 ) {
                     Box(
                         Modifier
-                            .size(48.dp)
+                            .size(46.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                             .clickable(enabled = onExpand != null) { onExpand?.invoke() },
@@ -191,7 +195,7 @@ fun NowPlayingBar(
 
                     IconButton(
                         onClick = onLyricsClick,
-                        modifier = Modifier.minimumInteractiveComponentSize().size(38.dp),
+                        modifier = Modifier.minimumInteractiveComponentSize().size(42.dp),
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_lyrics),
@@ -224,7 +228,7 @@ fun NowPlayingBar(
                         Spacer(Modifier.width(2.dp))
                         IconButton(
                             onClick = onExpand,
-                            modifier = Modifier.minimumInteractiveComponentSize().size(38.dp),
+                            modifier = Modifier.minimumInteractiveComponentSize().size(42.dp),
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_arrow_up),
@@ -236,114 +240,107 @@ fun NowPlayingBar(
                     }
                 }
 
-                // Row 2: Compact transport + seek pill
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(
-                        onClick = { repository.skipPrevious() },
-                        enabled = state.hasPrev,
-                        modifier = Modifier.size(30.dp),
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    // Row 2: Full-width seekbar with timestamps
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, top = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_skip_previous),
-                            contentDescription = "Previous track",
-                            tint = MaterialTheme.colorScheme.onSurface.copy(
-                                alpha = if (state.hasPrev) 0.9f else 0.32f
-                            ),
-                            modifier = Modifier.size(18.dp),
+                        Text(
+                            formatTime(shownPositionMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        SeekPill(
+                            positionMs = state.positionMs,
+                            durationMs = state.durationMs,
+                            dragging = dragging,
+                            dragFraction = dragFraction,
+                            onDragStart = { f -> dragging = true; dragFraction = f },
+                            onDrag = { f -> dragFraction = f },
+                            onDragEnd = {
+                                if (state.durationMs > 0) {
+                                    repository.seekTo((dragFraction * state.durationMs).toLong())
+                                }
+                                dragging = false
+                            },
+                            onTap = { ms -> if (state.durationMs > 0) repository.seekTo(ms) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 8.dp),
+                        )
+
+                        Text(
+                            formatTime(state.durationMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    IconButton(
-                        onClick = { repository.seekRelative(-15_000L) },
-                        modifier = Modifier.size(30.dp),
+
+                    // Row 3: Spacious, driving-friendly transport & seek step pills
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, bottom = 8.dp, top = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        IconButton(
+                            onClick = { repository.skipPrevious() },
+                            enabled = state.hasPrev,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(44.dp)
+                                .testTag("mini_prev"),
+                        ) {
                             Icon(
-                                painter = painterResource(R.drawable.ic_replay),
-                                contentDescription = "Rewind 15 seconds",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Text(
-                                "15",
-                                fontSize = 7.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                painter = painterResource(R.drawable.ic_skip_previous),
+                                contentDescription = "Previous track",
+                                tint = MaterialTheme.colorScheme.onSurface.copy(
+                                    alpha = if (state.hasPrev) 0.92f else 0.32f
+                                ),
+                                modifier = Modifier.size(24.dp),
                             )
                         }
-                    }
 
-                    Text(
-                        formatTime(shownPositionMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp),
-                    )
-
-                    SeekPill(
-                        positionMs = state.positionMs,
-                        durationMs = state.durationMs,
-                        dragging = dragging,
-                        dragFraction = dragFraction,
-                        onDragStart = { f -> dragging = true; dragFraction = f },
-                        onDrag = { f -> dragFraction = f },
-                        onDragEnd = {
-                            if (state.durationMs > 0) {
-                                repository.seekTo((dragFraction * state.durationMs).toLong())
-                            }
-                            dragging = false
-                        },
-                        onTap = { ms -> if (state.durationMs > 0) repository.seekTo(ms) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 6.dp),
-                    )
-
-                    Text(
-                        formatTime(state.durationMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(end = 4.dp),
-                    )
-
-                    IconButton(
-                        onClick = { repository.seekRelative(30_000L) },
-                        modifier = Modifier.size(30.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_forward),
-                                contentDescription = "Forward 30 seconds",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Text(
-                                "30",
-                                fontSize = 7.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = { repository.skipNext() },
-                        enabled = state.hasNext,
-                        modifier = Modifier.size(30.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_skip_next),
-                            contentDescription = "Next track",
-                            tint = MaterialTheme.colorScheme.onSurface.copy(
-                                alpha = if (state.hasNext) 0.9f else 0.32f
-                            ),
-                            modifier = Modifier.size(18.dp),
+                        SeekStepButton(
+                            seconds = -15,
+                            compact = true,
+                            onClick = { repository.seekRelative(-15_000L) },
+                            contentDescription = "Rewind 15 seconds",
+                            modifier = Modifier.testTag("mini_rew15"),
                         )
+
+                        SeekStepButton(
+                            seconds = 30,
+                            compact = true,
+                            onClick = { repository.seekRelative(30_000L) },
+                            contentDescription = "Forward 30 seconds",
+                            modifier = Modifier.testTag("mini_fwd30"),
+                        )
+
+                        IconButton(
+                            onClick = { repository.skipNext() },
+                            enabled = state.hasNext,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(44.dp)
+                                .testTag("mini_next"),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_skip_next),
+                                contentDescription = "Next track",
+                                tint = MaterialTheme.colorScheme.onSurface.copy(
+                                    alpha = if (state.hasNext) 0.92f else 0.32f
+                                ),
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
                     }
                 }
             }

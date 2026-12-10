@@ -15,6 +15,8 @@ import ir.mariaplayer.data.LibraryScanner
 import ir.mariaplayer.data.ListDisplayPrefs
 import ir.mariaplayer.data.PlaybackPrefs
 import ir.mariaplayer.data.QueryNormalizer
+import ir.mariaplayer.data.SavedNavState
+import ir.mariaplayer.data.ScrollPos
 import ir.mariaplayer.data.SortMode
 import ir.mariaplayer.data.Track
 import ir.mariaplayer.data.TrackBookmark
@@ -26,9 +28,11 @@ import ir.mariaplayer.lyrics.LyricsCache
 import ir.mariaplayer.lyrics.LyricsFetcher
 import ir.mariaplayer.lyrics.LyricsProbeCache
 import ir.mariaplayer.playback.PlaybackRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -87,6 +91,9 @@ data class MariaUiState(
     val language: AppLanguage = AppLanguage.AUTO,
     val strings: AppStrings = EnglishStrings,
     val isRtl: Boolean = false,
+    val navRestored: Boolean = false,
+    val activeScreen: String = SavedNavState.SCREEN_LIBRARY,
+    val lyricsFromNowPlaying: Boolean = false,
 )
 
 private data class FilterParams(
@@ -102,6 +109,9 @@ private data class FilterParams(
 private data class SettingsData(
     val language: AppLanguage = AppLanguage.AUTO,
     val displayPrefs: ListDisplayPrefs = ListDisplayPrefs(),
+    val navRestored: Boolean = false,
+    val activeScreen: String = SavedNavState.SCREEN_LIBRARY,
+    val lyricsFromNowPlaying: Boolean = false,
 )
 
 private data class LibraryData(
@@ -148,6 +158,13 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     private val queryFlow = MutableStateFlow("")
     private val folderFilterFlow = MutableStateFlow("")
     private val openFolderNameFlow = MutableStateFlow<String?>(null)
+    private val activeScreenFlow = MutableStateFlow(SavedNavState.SCREEN_LIBRARY)
+    private val lyricsFromNowPlayingFlow = MutableStateFlow(false)
+    private val navRestoredFlow = MutableStateFlow(false)
+    private val navRestoredSignal = CompletableDeferred<Unit>()
+    private val scrollPositionsLock = Any()
+    private val scrollPositionsCache = LinkedHashMap<String, ScrollPos>()
+    private var scrollSaveJob: Job? = null
     private val activeArtFlow = MutableStateFlow<Pair<Long, Bitmap?>?>(null)
     private val lyricsAlertFlow = MutableStateFlow<LyricsAlert?>(null)
 
@@ -183,8 +200,11 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     private val settingsFlow = combine(
         LibraryPrefs.observeLanguage(app.applicationContext),
         LibraryPrefs.observeListDisplayPrefs(app.applicationContext),
-    ) { lang, displayPrefs ->
-        SettingsData(lang, displayPrefs)
+        navRestoredFlow,
+        activeScreenFlow,
+        lyricsFromNowPlayingFlow,
+    ) { lang, displayPrefs, restored, activeScreen, lyricsFromNp ->
+        SettingsData(lang, displayPrefs, restored, activeScreen, lyricsFromNp)
     }
 
     private val libraryDataFlow = combine(
@@ -367,6 +387,9 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             language = settings.language,
             strings = stringsFor(settings.language),
             isRtl = resolvedLang.isRtl,
+            navRestored = settings.navRestored,
+            activeScreen = settings.activeScreen,
+            lyricsFromNowPlaying = settings.lyricsFromNowPlaying,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -382,10 +405,24 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     init {
         val ctx = app.applicationContext
         viewModelScope.launch {
-            CollectionRepository.initializeIfNeeded(ctx)
-            CollectionRepository.ensureTrash(ctx)
-            CollectionRepository.ensureSystemDefaults(ctx)
-            CollectionRepository.migrateDefaultLabelsToEmoji(ctx)
+            try {
+                CollectionRepository.initializeIfNeeded(ctx)
+                CollectionRepository.ensureTrash(ctx)
+                CollectionRepository.ensureSystemDefaults(ctx)
+                CollectionRepository.migrateDefaultLabelsToEmoji(ctx)
+                val nav = LibraryPrefs.readNavState(ctx)
+                synchronized(scrollPositionsLock) {
+                    scrollPositionsCache.clear()
+                    scrollPositionsCache.putAll(nav.scrollPositions)
+                }
+                selectedCollectionIdFlow.value = nav.selectedCollectionId
+                openFolderNameFlow.value = nav.openFolderName
+                activeScreenFlow.value = nav.activeScreen
+                lyricsFromNowPlayingFlow.value = nav.lyricsFromNowPlaying
+                navRestoredFlow.value = true
+            } finally {
+                navRestoredSignal.complete(Unit)
+            }
         }
         if (hasPermissionFlow.value) {
             scanLibrary()
@@ -474,6 +511,7 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         val ctx = getApplication<Application>().applicationContext
         viewModelScope.launch {
             val scanned = LibraryScanner.scan(ctx)
+            navRestoredSignal.await()
             rawTracksFlow.value = scanned
             val activeId = playbackRepository.state.value.trackId
             if (activeId != null && activeArtFlow.value?.first != activeId) {
@@ -493,16 +531,27 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         playbackRepository.bind(controller)
         if (!initialQueueSeeded) {
             viewModelScope.launch {
-                val list = rawTracksFlow.value ?: return@launch
-                if (list.isEmpty()) return@launch
+                navRestoredSignal.await()
+                val allList = rawTracksFlow.value ?: return@launch
+                if (allList.isEmpty()) return@launch
                 initialQueueSeeded = true
                 val saved = playbackRepository.readLastSession()
-                val idx = saved.trackId?.let { id -> list.indexOfFirst { it.id == id } } ?: -1
+                val modes = playbackRepository.readSavedModes()
+                val visibleList = uiState.value.visibleTracks?.takeIf { vis ->
+                    saved.trackId != null && vis.any { it.id == saved.trackId }
+                } ?: allList
+                val idx = saved.trackId?.let { id -> visibleList.indexOfFirst { it.id == id } } ?: -1
                 if (idx >= 0) {
                     val pos = saved.trackId?.let {
                         PlaybackPrefs.readPosition(getApplication(), it)
                     } ?: saved.positionMs
-                    playbackRepository.seedInitialQueueIfEmpty(list, idx, pos)
+                    playbackRepository.seedInitialQueueIfEmpty(
+                        tracks = visibleList,
+                        startIndex = idx,
+                        startPositionMs = pos,
+                        shuffleEnabled = modes.shuffleEnabled,
+                        repeatMode = modes.repeatMode,
+                    )
                 }
             }
         }
@@ -510,17 +559,28 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun seedInitialQueueWhenTracksReady(controller: MediaController?) {
         val c = controller ?: return
-        val list = rawTracksFlow.value ?: return
-        if (initialQueueSeeded || list.isEmpty() || c.mediaItemCount > 0) return
+        val allList = rawTracksFlow.value ?: return
+        if (initialQueueSeeded || allList.isEmpty() || c.mediaItemCount > 0) return
         initialQueueSeeded = true
         viewModelScope.launch {
+            navRestoredSignal.await()
             val saved = playbackRepository.readLastSession()
-            val idx = saved.trackId?.let { id -> list.indexOfFirst { it.id == id } } ?: -1
+            val modes = playbackRepository.readSavedModes()
+            val visibleList = uiState.value.visibleTracks?.takeIf { vis ->
+                saved.trackId != null && vis.any { it.id == saved.trackId }
+            } ?: allList
+            val idx = saved.trackId?.let { id -> visibleList.indexOfFirst { it.id == id } } ?: -1
             if (idx >= 0) {
                 val pos = saved.trackId?.let {
                     PlaybackPrefs.readPosition(getApplication(), it)
                 } ?: saved.positionMs
-                playbackRepository.seedInitialQueueIfEmpty(list, idx, pos)
+                playbackRepository.seedInitialQueueIfEmpty(
+                    tracks = visibleList,
+                    startIndex = idx,
+                    startPositionMs = pos,
+                    shuffleEnabled = modes.shuffleEnabled,
+                    repeatMode = modes.repeatMode,
+                )
             }
         }
     }
@@ -549,6 +609,7 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     fun selectCollection(id: String) {
         selectedCollectionIdFlow.value = id
         openFolderNameFlow.value = null
+        viewModelScope.launch { LibraryPrefs.saveSelectedCollection(getApplication(), id) }
     }
 
     fun setQuery(q: String) { queryFlow.value = q }
@@ -561,6 +622,49 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openFolder(folderName: String?) {
         openFolderNameFlow.value = folderName
+        viewModelScope.launch { LibraryPrefs.saveOpenFolder(getApplication(), folderName) }
+    }
+
+    fun setActiveScreen(screen: String, lyricsFromNowPlaying: Boolean = lyricsFromNowPlayingFlow.value) {
+        activeScreenFlow.value = screen
+        lyricsFromNowPlayingFlow.value = lyricsFromNowPlaying
+        if (screen == SavedNavState.SCREEN_LIBRARY ||
+            screen == SavedNavState.SCREEN_NOW_PLAYING ||
+            screen == SavedNavState.SCREEN_LYRICS
+        ) {
+            viewModelScope.launch {
+                LibraryPrefs.saveActiveScreen(getApplication(), screen, lyricsFromNowPlaying)
+            }
+        }
+    }
+
+    fun getSavedScrollPosition(key: String): ScrollPos =
+        synchronized(scrollPositionsLock) { scrollPositionsCache[key] ?: ScrollPos() }
+
+    fun saveScrollPosition(key: String, index: Int, offset: Int, flushImmediately: Boolean = false) {
+        val snapshot: Map<String, ScrollPos>
+        synchronized(scrollPositionsLock) {
+            if (index <= 0 && offset <= 0) {
+                if (scrollPositionsCache.remove(key) == null && !flushImmediately) return
+            } else {
+                val next = ScrollPos(index, offset)
+                if (scrollPositionsCache[key] == next && !flushImmediately) return
+                scrollPositionsCache[key] = next
+            }
+            snapshot = LinkedHashMap(scrollPositionsCache)
+        }
+        if (flushImmediately) {
+            scrollSaveJob?.cancel()
+            viewModelScope.launch(NonCancellable) {
+                LibraryPrefs.saveScrollPositions(getApplication(), snapshot)
+            }
+        } else {
+            scrollSaveJob?.cancel()
+            scrollSaveJob = viewModelScope.launch {
+                delay(220L)
+                LibraryPrefs.saveScrollPositions(getApplication(), snapshot)
+            }
+        }
     }
 
     fun playAllVisible() {

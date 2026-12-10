@@ -84,6 +84,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -102,12 +103,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.session.MediaController
 import ir.mariaplayer.data.Collection
 import ir.mariaplayer.data.CollectionRepository
 import ir.mariaplayer.data.CollectionRule
+import ir.mariaplayer.data.LibraryPrefs
 import ir.mariaplayer.data.ListDisplayPrefs
+import ir.mariaplayer.data.SavedNavState
 import ir.mariaplayer.data.SortMode
 import ir.mariaplayer.data.Track
 import ir.mariaplayer.i18n.AppLanguage
@@ -132,6 +138,8 @@ import ir.mariaplayer.ui.ManageTabsDialog
 import ir.mariaplayer.ui.MariaPlayerTheme
 import ir.mariaplayer.ui.PermissionScreen
 import ir.mariaplayer.ui.SelfTestScreen
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -231,10 +239,10 @@ private fun AppRoot(
     }
 
     val libraryListState = rememberLazyListState()
+    val folderListState = rememberLazyListState()
     var lastAutoScrolledTid by remember { mutableStateOf<Long?>(null) }
-    var screen by rememberSaveable { mutableStateOf("library") }
-    var showNowPlaying by rememberSaveable { mutableStateOf(false) }
-    var lyricsFromNowPlaying by rememberSaveable { mutableStateOf(false) }
+    var initialPlaybackSeedHandled by remember { mutableStateOf(false) }
+    var showSelfTest by rememberSaveable { mutableStateOf(false) }
     var pendingTrackForPlaylist by remember { mutableStateOf<Track?>(null) }
     var showNewCollectionDialog by remember { mutableStateOf(false) }
     var collectionToEdit by remember { mutableStateOf<Collection?>(null) }
@@ -242,10 +250,165 @@ private fun AppRoot(
     var showDisplayOptionsDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(uiState.playback.trackId, uiState.visibleTracks) {
-        val tid = uiState.playback.trackId ?: return@LaunchedEffect
-        if (lastAutoScrolledTid == tid) return@LaunchedEffect
+    val currentTrackScrollKey = remember(
+        uiState.selectedCollectionId,
+        uiState.folderViewEnabled,
+        uiState.openFolderName,
+    ) {
+        LibraryPrefs.trackScrollKey(
+            uiState.selectedCollectionId,
+            uiState.folderViewEnabled,
+            uiState.openFolderName,
+        )
+    }
+    val currentFolderScrollKey = remember(uiState.selectedCollectionId) {
+        LibraryPrefs.folderScrollKey(uiState.selectedCollectionId)
+    }
+    var trackRestoredKey by remember { mutableStateOf<String?>(null) }
+    var folderRestoredKey by remember { mutableStateOf<String?>(null) }
+
+    val visibleCount = uiState.visibleTracks?.size ?: 0
+    val showingFolderList = uiState.folderViewEnabled && uiState.openFolderName == null
+
+    // Restore track list scroll position once nav state & list items are ready
+    LaunchedEffect(
+        uiState.navRestored,
+        currentTrackScrollKey,
+        visibleCount,
+        showingFolderList,
+    ) {
+        if (!uiState.navRestored || showingFolderList || visibleCount == 0) return@LaunchedEffect
+        if (trackRestoredKey == currentTrackScrollKey) return@LaunchedEffect
+        if (uiState.query.isBlank()) {
+            val saved = viewModel.getSavedScrollPosition(currentTrackScrollKey)
+            val idx = saved.index.coerceIn(0, visibleCount - 1)
+            val off = saved.offset.coerceAtLeast(0)
+            libraryListState.scrollToItem(idx, off)
+        }
+        trackRestoredKey = currentTrackScrollKey
+    }
+
+    // Restore folder list scroll position
+    LaunchedEffect(
+        uiState.navRestored,
+        currentFolderScrollKey,
+        uiState.folderItems.size,
+        showingFolderList,
+    ) {
+        if (!uiState.navRestored || !showingFolderList || uiState.folderItems.isEmpty()) return@LaunchedEffect
+        if (folderRestoredKey == currentFolderScrollKey) return@LaunchedEffect
+        if (uiState.query.isBlank()) {
+            val saved = viewModel.getSavedScrollPosition(currentFolderScrollKey)
+            val idx = saved.index.coerceIn(0, uiState.folderItems.lastIndex)
+            val off = saved.offset.coerceAtLeast(0)
+            folderListState.scrollToItem(idx, off)
+        }
+        folderRestoredKey = currentFolderScrollKey
+    }
+
+    // Save track list scroll continuously (debounced while scrolling, flushed when stopped)
+    LaunchedEffect(
+        libraryListState,
+        currentTrackScrollKey,
+        trackRestoredKey,
+        showingFolderList,
+        visibleCount,
+        uiState.query,
+    ) {
+        if (trackRestoredKey != currentTrackScrollKey || showingFolderList || visibleCount == 0 || uiState.query.isNotBlank()) {
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            Triple(
+                libraryListState.isScrollInProgress,
+                libraryListState.firstVisibleItemIndex,
+                libraryListState.firstVisibleItemScrollOffset,
+            )
+        }.collectLatest { (inProgress, idx, off) ->
+            if (inProgress) {
+                delay(250L)
+            }
+            viewModel.saveScrollPosition(currentTrackScrollKey, idx, off, flushImmediately = !inProgress)
+        }
+    }
+
+    // Save folder list scroll continuously
+    LaunchedEffect(
+        folderListState,
+        currentFolderScrollKey,
+        folderRestoredKey,
+        showingFolderList,
+        uiState.folderItems.size,
+        uiState.query,
+    ) {
+        if (folderRestoredKey != currentFolderScrollKey || !showingFolderList || uiState.folderItems.isEmpty() || uiState.query.isNotBlank()) {
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            Triple(
+                folderListState.isScrollInProgress,
+                folderListState.firstVisibleItemIndex,
+                folderListState.firstVisibleItemScrollOffset,
+            )
+        }.collectLatest { (inProgress, idx, off) ->
+            if (inProgress) {
+                delay(250L)
+            }
+            viewModel.saveScrollPosition(currentFolderScrollKey, idx, off, flushImmediately = !inProgress)
+        }
+    }
+
+    // Flush scroll positions synchronously to DataStore before backgrounding / force-close
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestTrackKey by rememberUpdatedState(currentTrackScrollKey)
+    val latestFolderKey by rememberUpdatedState(currentFolderScrollKey)
+    val latestTrackRestored by rememberUpdatedState(trackRestoredKey)
+    val latestFolderRestored by rememberUpdatedState(folderRestoredKey)
+    val latestShowingFolderList by rememberUpdatedState(showingFolderList)
+    val latestQuery by rememberUpdatedState(uiState.query)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                if (latestQuery.isBlank()) {
+                    if (!latestShowingFolderList && latestTrackRestored == latestTrackKey) {
+                        viewModel.saveScrollPosition(
+                            latestTrackKey,
+                            libraryListState.firstVisibleItemIndex,
+                            libraryListState.firstVisibleItemScrollOffset,
+                            flushImmediately = true,
+                        )
+                    } else if (latestShowingFolderList && latestFolderRestored == latestFolderKey) {
+                        viewModel.saveScrollPosition(
+                            latestFolderKey,
+                            folderListState.firstVisibleItemIndex,
+                            folderListState.firstVisibleItemScrollOffset,
+                            flushImmediately = true,
+                        )
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Auto-scroll to newly changed playing track, but NEVER override initial restored scroll position
+    LaunchedEffect(uiState.navRestored, uiState.playback.trackId, uiState.visibleTracks, trackRestoredKey) {
+        if (!uiState.navRestored) return@LaunchedEffect
         if (uiState.folderViewEnabled && uiState.openFolderName == null) return@LaunchedEffect
+        if (trackRestoredKey != currentTrackScrollKey) return@LaunchedEffect
+        val tid = uiState.playback.trackId ?: return@LaunchedEffect
+        if (!initialPlaybackSeedHandled) {
+            initialPlaybackSeedHandled = true
+            val hasSavedPos = viewModel.getSavedScrollPosition(currentTrackScrollKey).let {
+                it.index > 0 || it.offset > 0
+            }
+            if (!uiState.playback.isPlaying || hasSavedPos) {
+                lastAutoScrolledTid = tid
+                return@LaunchedEffect
+            }
+        }
+        if (lastAutoScrolledTid == tid) return@LaunchedEffect
         val list = uiState.visibleTracks ?: return@LaunchedEffect
         val idx = list.indexOfFirst { it.id == tid }
         if (idx < 0) return@LaunchedEffect
@@ -265,8 +428,26 @@ private fun AppRoot(
         }
     }
 
-    BackHandler(enabled = screen != "library") { screen = "library" }
-    BackHandler(enabled = showNowPlaying) { showNowPlaying = false }
+    // Guard against stale restored player/lyrics screen if library has no resumable track
+    LaunchedEffect(uiState.navRestored, uiState.scanning, controller, uiState.playback.trackId, uiState.activeScreen) {
+        if (!uiState.navRestored || uiState.scanning || controller == null) return@LaunchedEffect
+        if (uiState.activeScreen != SavedNavState.SCREEN_LIBRARY && uiState.playback.trackId == null && controller.mediaItemCount == 0) {
+            delay(550L)
+            if (viewModel.uiState.value.playback.trackId == null && controller.mediaItemCount == 0) {
+                viewModel.setActiveScreen(SavedNavState.SCREEN_LIBRARY, false)
+            }
+        }
+    }
+
+    BackHandler(enabled = showSelfTest) { showSelfTest = false }
+    BackHandler(enabled = !showSelfTest && uiState.activeScreen == SavedNavState.SCREEN_LYRICS) {
+        val next = if (uiState.lyricsFromNowPlaying) SavedNavState.SCREEN_NOW_PLAYING
+        else SavedNavState.SCREEN_LIBRARY
+        viewModel.setActiveScreen(next, false)
+    }
+    BackHandler(enabled = !showSelfTest && uiState.activeScreen == SavedNavState.SCREEN_NOW_PLAYING) {
+        viewModel.setActiveScreen(SavedNavState.SCREEN_LIBRARY, false)
+    }
 
     if (showNewCollectionDialog) {
         CollectionRuleEditor(
@@ -371,136 +552,193 @@ private fun AppRoot(
     }
 
     CompositionLocalProvider(LocalPlaybackRepository provides viewModel.playbackRepository) {
-        if (showNowPlaying) {
-            val activeId = uiState.playback.trackId
-            NowPlayingScreen(
-                controller = controller,
-                onClose = { showNowPlaying = false },
-                onLyricsClick = {
-                    lyricsFromNowPlaying = true
-                    showNowPlaying = false
-                    viewModel.dismissLyricsAlert()
-                    screen = "lyrics_display"
-                },
-                allTracks = uiState.tracks,
-                favorites = uiState.favorites,
-                onToggleFavorite = { viewModel.toggleFavorite(it) },
-                onDeleteRequest = { t ->
-                    viewModel.trashTrack(t.id)
-                    Toast.makeText(context, s.movedToTrashToast(t.title), Toast.LENGTH_SHORT).show()
-                    showNowPlaying = false
-                },
-                activeArt = uiState.activeArt,
-                bookmarks = activeId?.let { uiState.bookmarks[it] }.orEmpty(),
-                onAddBookmark = { tid, pos, lbl -> viewModel.addBookmark(tid, pos, lbl) },
-                onRemoveBookmark = { tid, bid -> viewModel.removeBookmark(tid, bid) },
-                onAddToPlaylist = { t -> pendingTrackForPlaylist = t },
-            )
-        } else {
-            when (screen) {
-                "lyrics_display" -> LyricsDisplayScreen(
+        val activeId = uiState.playback.trackId
+        when {
+            showSelfTest -> SelfTestScreen(onBack = { showSelfTest = false })
+            uiState.activeScreen == SavedNavState.SCREEN_NOW_PLAYING -> {
+                NowPlayingScreen(
                     controller = controller,
-                    onBack = {
-                        if (lyricsFromNowPlaying) {
-                            lyricsFromNowPlaying = false
-                            showNowPlaying = true
-                        }
-                        screen = "library"
-                    },
-                )
-                "selftest" -> SelfTestScreen(onBack = { screen = "library" })
-                else -> LibraryScreen(
-                    uiState = uiState,
-                    listState = libraryListState,
-                    controller = controller,
-                    snackbarHostState = snackbarHostState,
-                    onSortChange = { viewModel.setSortMode(it) },
-                    onToggleSortDirection = { viewModel.toggleSortDirection() },
-                    onQueryChange = { viewModel.setQuery(it) },
-                    onToggleFolderView = { viewModel.setFolderView(it) },
-                    onOpenFolder = { viewModel.openFolder(it) },
-                    onPlayAllVisible = { viewModel.playAllVisible() },
-                    onToggleFavorite = { viewModel.toggleFavorite(it) },
-                    onShuffleClick = { viewModel.toggleShuffle() },
-                    onTrackClick = { viewModel.onTrackClick(it) },
-                    onOpenDisplayOptions = { showDisplayOptionsDialog = true },
-                    onOpenManageTabs = { showManageTabsDialog = true },
-                    onOpenLanguagePicker = { showLanguageDialog = true },
+                    onClose = { viewModel.setActiveScreen(SavedNavState.SCREEN_LIBRARY, false) },
                     onLyricsClick = {
                         viewModel.dismissLyricsAlert()
-                        screen = "lyrics_display"
+                        viewModel.setActiveScreen(SavedNavState.SCREEN_LYRICS, lyricsFromNowPlaying = true)
                     },
-                    onDismissLyricsAlert = { viewModel.dismissLyricsAlert() },
-                    onSelfTestClick = { screen = "selftest" },
-                    onNowPlayingExpand = { showNowPlaying = true },
-                    onSelectCollection = { viewModel.selectCollection(it.id) },
-                    onAddCollection = { showNewCollectionDialog = true },
-                    onEditCollection = { collectionToEdit = it },
-                    onRemoveFromCollection = { collId, ids ->
-                        val tabName = uiState.collections.firstOrNull { it.id == collId }
-                            ?.displayLabel(s).orEmpty()
-                        viewModel.removeTracksFromCollection(collId, ids)
-                        Toast.makeText(
-                            context,
-                            s.removedFromListToast(ids.size, tabName),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    },
+                    allTracks = uiState.tracks,
+                    favorites = uiState.favorites,
+                    onToggleFavorite = { viewModel.toggleFavorite(it) },
                     onDeleteRequest = { t ->
                         viewModel.trashTrack(t.id)
-                        scope.launch {
-                            val result = snackbarHostState.showSnackbar(
-                                message = s.movedToTrashToast(t.title),
-                                actionLabel = s.undoLabel,
-                                duration = SnackbarDuration.Short,
-                            )
-                            if (result == SnackbarResult.ActionPerformed) {
-                                viewModel.restoreTrack(t.id)
-                            }
-                        }
+                        Toast.makeText(context, s.movedToTrashToast(t.title), Toast.LENGTH_SHORT).show()
+                        viewModel.setActiveScreen(SavedNavState.SCREEN_LIBRARY, false)
                     },
-                    onPermanentDeleteRequest = { t ->
-                        context.startActivity(Intent(context, DeleteActivity::class.java).apply {
-                            putExtra(DeleteActivity.EXTRA_URI, t.contentUri)
-                            putExtra(DeleteActivity.EXTRA_TITLE, t.title)
-                            putExtra(EXTRA_DELETED_TRACK_ID, t.id)
-                        })
-                    },
-                    onRestoreRequest = { t ->
-                        viewModel.restoreTrack(t.id)
-                        Toast.makeText(context, s.restoredToast, Toast.LENGTH_SHORT).show()
-                    },
-                    onRestoreAll = {
-                        viewModel.restoreAllTrash()
-                        Toast.makeText(context, s.allRestoredToast, Toast.LENGTH_SHORT).show()
-                    },
-                    onEmptyTrash = {
-                        val trashedTracks = uiState.tracks
-                            ?.filter { it.id in uiState.trashedIds }
-                            .orEmpty()
-                        if (trashedTracks.isEmpty()) {
-                            viewModel.emptyTrash()
-                            Toast.makeText(context, s.trashEmptiedToast, Toast.LENGTH_SHORT).show()
-                        } else {
-                            context.startActivity(Intent(context, DeleteActivity::class.java).apply {
-                                putStringArrayListExtra(
-                                    DeleteActivity.EXTRA_URIS,
-                                    ArrayList(trashedTracks.map { it.contentUri }),
-                                )
-                                putExtra(
-                                    DeleteActivity.EXTRA_TRACK_IDS,
-                                    trashedTracks.map { it.id }.toLongArray(),
-                                )
-                                putExtra(DeleteActivity.EXTRA_BATCH_DONE_MSG, s.trashEmptiedToast)
-                            })
-                        }
-                    },
-                    onBulkTrash = { ids ->
-                        viewModel.trashTracks(ids)
-                        Toast.makeText(context, s.movedBulkToTrashToast(ids.size), Toast.LENGTH_SHORT).show()
-                    },
+                    activeArt = uiState.activeArt,
+                    bookmarks = activeId?.let { uiState.bookmarks[it] }.orEmpty(),
+                    onAddBookmark = { tid, pos, lbl -> viewModel.addBookmark(tid, pos, lbl) },
+                    onRemoveBookmark = { tid, bid -> viewModel.removeBookmark(tid, bid) },
+                    onAddToPlaylist = { t -> pendingTrackForPlaylist = t },
                 )
             }
+            uiState.activeScreen == SavedNavState.SCREEN_LYRICS -> {
+                LyricsDisplayScreen(
+                    controller = controller,
+                    onBack = {
+                        val target = if (uiState.lyricsFromNowPlaying) {
+                            SavedNavState.SCREEN_NOW_PLAYING
+                        } else {
+                            SavedNavState.SCREEN_LIBRARY
+                        }
+                        viewModel.setActiveScreen(target, false)
+                    },
+                    allTracks = uiState.tracks,
+                    favorites = uiState.favorites,
+                    onToggleFavorite = { viewModel.toggleFavorite(it) },
+                    onDeleteRequest = { t ->
+                        viewModel.trashTrack(t.id)
+                        Toast.makeText(context, s.movedToTrashToast(t.title), Toast.LENGTH_SHORT).show()
+                        if (controller?.hasNextMediaItem() == true) {
+                            controller.seekToNextMediaItem()
+                        } else {
+                            viewModel.setActiveScreen(SavedNavState.SCREEN_LIBRARY, false)
+                        }
+                    },
+                    bookmarks = activeId?.let { uiState.bookmarks[it] }.orEmpty(),
+                    onAddBookmark = { tid, pos, lbl -> viewModel.addBookmark(tid, pos, lbl) },
+                    onRemoveBookmark = { tid, bid -> viewModel.removeBookmark(tid, bid) },
+                    onAddToPlaylist = { t -> pendingTrackForPlaylist = t },
+                )
+            }
+            else -> LibraryScreen(
+                uiState = uiState,
+                listState = libraryListState,
+                folderListState = folderListState,
+                controller = controller,
+                snackbarHostState = snackbarHostState,
+                onSortChange = { viewModel.setSortMode(it) },
+                onToggleSortDirection = { viewModel.toggleSortDirection() },
+                onQueryChange = { viewModel.setQuery(it) },
+                onToggleFolderView = { viewModel.setFolderView(it) },
+                onOpenFolder = { folder ->
+                    if (uiState.query.isBlank()) {
+                        if (!showingFolderList && trackRestoredKey == currentTrackScrollKey) {
+                            viewModel.saveScrollPosition(
+                                currentTrackScrollKey,
+                                libraryListState.firstVisibleItemIndex,
+                                libraryListState.firstVisibleItemScrollOffset,
+                                flushImmediately = true,
+                            )
+                        } else if (showingFolderList && folderRestoredKey == currentFolderScrollKey) {
+                            viewModel.saveScrollPosition(
+                                currentFolderScrollKey,
+                                folderListState.firstVisibleItemIndex,
+                                folderListState.firstVisibleItemScrollOffset,
+                                flushImmediately = true,
+                            )
+                        }
+                    }
+                    viewModel.openFolder(folder)
+                },
+                onPlayAllVisible = { viewModel.playAllVisible() },
+                onToggleFavorite = { viewModel.toggleFavorite(it) },
+                onShuffleClick = { viewModel.toggleShuffle() },
+                onTrackClick = { viewModel.onTrackClick(it) },
+                onOpenDisplayOptions = { showDisplayOptionsDialog = true },
+                onOpenManageTabs = { showManageTabsDialog = true },
+                onOpenLanguagePicker = { showLanguageDialog = true },
+                onLyricsClick = {
+                    viewModel.dismissLyricsAlert()
+                    viewModel.setActiveScreen(SavedNavState.SCREEN_LYRICS, lyricsFromNowPlaying = false)
+                },
+                onDismissLyricsAlert = { viewModel.dismissLyricsAlert() },
+                onSelfTestClick = { showSelfTest = true },
+                onNowPlayingExpand = {
+                    viewModel.setActiveScreen(SavedNavState.SCREEN_NOW_PLAYING, lyricsFromNowPlaying = false)
+                },
+                onSelectCollection = { coll ->
+                    if (uiState.query.isBlank()) {
+                        if (!showingFolderList && trackRestoredKey == currentTrackScrollKey) {
+                            viewModel.saveScrollPosition(
+                                currentTrackScrollKey,
+                                libraryListState.firstVisibleItemIndex,
+                                libraryListState.firstVisibleItemScrollOffset,
+                                flushImmediately = true,
+                            )
+                        } else if (showingFolderList && folderRestoredKey == currentFolderScrollKey) {
+                            viewModel.saveScrollPosition(
+                                currentFolderScrollKey,
+                                folderListState.firstVisibleItemIndex,
+                                folderListState.firstVisibleItemScrollOffset,
+                                flushImmediately = true,
+                            )
+                        }
+                    }
+                    viewModel.selectCollection(coll.id)
+                },
+                onAddCollection = { showNewCollectionDialog = true },
+                onEditCollection = { collectionToEdit = it },
+                onRemoveFromCollection = { collId, ids ->
+                    val tabName = uiState.collections.firstOrNull { it.id == collId }
+                        ?.displayLabel(s).orEmpty()
+                    viewModel.removeTracksFromCollection(collId, ids)
+                    Toast.makeText(
+                        context,
+                        s.removedFromListToast(ids.size, tabName),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                },
+                onDeleteRequest = { t ->
+                    viewModel.trashTrack(t.id)
+                    scope.launch {
+                        val result = snackbarHostState.showSnackbar(
+                            message = s.movedToTrashToast(t.title),
+                            actionLabel = s.undoLabel,
+                            duration = SnackbarDuration.Short,
+                        )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            viewModel.restoreTrack(t.id)
+                        }
+                    }
+                },
+                onPermanentDeleteRequest = { t ->
+                    context.startActivity(Intent(context, DeleteActivity::class.java).apply {
+                        putExtra(DeleteActivity.EXTRA_URI, t.contentUri)
+                        putExtra(DeleteActivity.EXTRA_TITLE, t.title)
+                        putExtra(EXTRA_DELETED_TRACK_ID, t.id)
+                    })
+                },
+                onRestoreRequest = { t ->
+                    viewModel.restoreTrack(t.id)
+                    Toast.makeText(context, s.restoredToast, Toast.LENGTH_SHORT).show()
+                },
+                onRestoreAll = {
+                    viewModel.restoreAllTrash()
+                    Toast.makeText(context, s.allRestoredToast, Toast.LENGTH_SHORT).show()
+                },
+                onEmptyTrash = {
+                    val trashedTracks = uiState.tracks
+                        ?.filter { it.id in uiState.trashedIds }
+                        .orEmpty()
+                    if (trashedTracks.isEmpty()) {
+                        viewModel.emptyTrash()
+                        Toast.makeText(context, s.trashEmptiedToast, Toast.LENGTH_SHORT).show()
+                    } else {
+                        context.startActivity(Intent(context, DeleteActivity::class.java).apply {
+                            putStringArrayListExtra(
+                                DeleteActivity.EXTRA_URIS,
+                                ArrayList(trashedTracks.map { it.contentUri }),
+                            )
+                            putExtra(
+                                DeleteActivity.EXTRA_TRACK_IDS,
+                                trashedTracks.map { it.id }.toLongArray(),
+                            )
+                            putExtra(DeleteActivity.EXTRA_BATCH_DONE_MSG, s.trashEmptiedToast)
+                        })
+                    }
+                },
+                onBulkTrash = { ids ->
+                    viewModel.trashTracks(ids)
+                    Toast.makeText(context, s.movedBulkToTrashToast(ids.size), Toast.LENGTH_SHORT).show()
+                },
+            )
         }
 
         pendingTrackForPlaylist?.let { pending ->
@@ -624,6 +862,7 @@ private fun LanguagePickerDialog(
 private fun LibraryScreen(
     uiState: MariaUiState,
     listState: LazyListState,
+    folderListState: LazyListState,
     controller: MediaController?,
     snackbarHostState: SnackbarHostState,
     onSortChange: (SortMode) -> Unit,
@@ -1227,6 +1466,7 @@ private fun LibraryScreen(
                                 CenterText(msg)
                             } else {
                                 LazyColumn(
+                                    state = folderListState,
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(
                                         start = 12.dp,

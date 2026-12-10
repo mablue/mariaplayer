@@ -10,6 +10,7 @@ import ir.mariaplayer.i18n.AppStrings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONObject
 
 private val Context.libraryDataStore by preferencesDataStore(name = "library")
 
@@ -55,6 +56,25 @@ data class ListDisplayPrefs(
     val showAlbumArt: Boolean = true,
 )
 
+data class ScrollPos(
+    val index: Int = 0,
+    val offset: Int = 0,
+)
+
+data class SavedNavState(
+    val selectedCollectionId: String = CollectionRepository.ALL_ID,
+    val openFolderName: String? = null,
+    val activeScreen: String = SCREEN_LIBRARY,
+    val lyricsFromNowPlaying: Boolean = false,
+    val scrollPositions: Map<String, ScrollPos> = emptyMap(),
+) {
+    companion object {
+        const val SCREEN_LIBRARY = "library"
+        const val SCREEN_NOW_PLAYING = "now_playing"
+        const val SCREEN_LYRICS = "lyrics_display"
+    }
+}
+
 object LibraryPrefs {
     private val KEY_SORT = stringPreferencesKey("sort")
     private val KEY_SORT_ASC = booleanPreferencesKey("sort_asc")
@@ -67,6 +87,120 @@ object LibraryPrefs {
     private val KEY_SHOW_FILENAME = booleanPreferencesKey("disp_filename")
     private val KEY_SHOW_SIZE = booleanPreferencesKey("disp_size")
     private val KEY_SHOW_ART = booleanPreferencesKey("disp_art")
+
+    private val KEY_SELECTED_COLLECTION = stringPreferencesKey("selected_collection")
+    private val KEY_OPEN_FOLDER = stringPreferencesKey("open_folder")
+    private val KEY_ACTIVE_SCREEN = stringPreferencesKey("active_screen")
+    private val KEY_LYRICS_FROM_NP = booleanPreferencesKey("lyrics_from_np")
+    private val KEY_SCROLL_POSITIONS = stringPreferencesKey("scroll_positions")
+    private const val MAX_SCROLL_ENTRIES = 60
+
+    fun trackScrollKey(
+        collectionId: String,
+        folderViewEnabled: Boolean,
+        openFolderName: String?,
+    ): String = if (folderViewEnabled && !openFolderName.isNullOrEmpty()) {
+        "t:$collectionId:$openFolderName"
+    } else {
+        "t:$collectionId"
+    }
+
+    fun folderScrollKey(collectionId: String): String = "f:$collectionId"
+
+    internal fun parseScrollPositions(raw: String?): Map<String, ScrollPos> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val out = LinkedHashMap<String, ScrollPos>(obj.length())
+            obj.keys().forEach { k ->
+                val item = obj.optJSONObject(k) ?: return@forEach
+                val idx = item.optInt("i", 0).coerceAtLeast(0)
+                val off = item.optInt("o", 0).coerceAtLeast(0)
+                if (idx > 0 || off > 0) {
+                    out[k] = ScrollPos(idx, off)
+                }
+            }
+            out
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    internal fun encodeScrollPositions(map: Map<String, ScrollPos>): String {
+        val entries = map.entries.toList()
+        val trimmed = if (entries.size > MAX_SCROLL_ENTRIES) {
+            entries.takeLast(MAX_SCROLL_ENTRIES)
+        } else {
+            entries
+        }
+        val obj = JSONObject()
+        trimmed.forEach { (k, v) ->
+            if (v.index > 0 || v.offset > 0) {
+                obj.put(
+                    k,
+                    JSONObject().apply {
+                        put("i", v.index.coerceAtLeast(0))
+                        put("o", v.offset.coerceAtLeast(0))
+                    },
+                )
+            }
+        }
+        return obj.toString()
+    }
+
+    suspend fun readNavState(context: Context): SavedNavState {
+        val p = context.libraryDataStore.data.first()
+        val screen = p[KEY_ACTIVE_SCREEN]?.takeIf {
+            it == SavedNavState.SCREEN_LIBRARY ||
+                it == SavedNavState.SCREEN_NOW_PLAYING ||
+                it == SavedNavState.SCREEN_LYRICS
+        } ?: SavedNavState.SCREEN_LIBRARY
+        return SavedNavState(
+            selectedCollectionId = p[KEY_SELECTED_COLLECTION]?.takeIf { it.isNotBlank() }
+                ?: CollectionRepository.ALL_ID,
+            openFolderName = p[KEY_OPEN_FOLDER]?.takeIf { it.isNotBlank() },
+            activeScreen = screen,
+            lyricsFromNowPlaying = p[KEY_LYRICS_FROM_NP] ?: false,
+            scrollPositions = parseScrollPositions(p[KEY_SCROLL_POSITIONS]),
+        )
+    }
+
+    suspend fun saveSelectedCollection(context: Context, collectionId: String) {
+        context.libraryDataStore.edit {
+            it[KEY_SELECTED_COLLECTION] = collectionId
+            it.remove(KEY_OPEN_FOLDER)
+        }
+    }
+
+    suspend fun saveOpenFolder(context: Context, folderName: String?) {
+        context.libraryDataStore.edit {
+            if (folderName.isNullOrBlank()) it.remove(KEY_OPEN_FOLDER)
+            else it[KEY_OPEN_FOLDER] = folderName
+        }
+    }
+
+    suspend fun saveActiveScreen(
+        context: Context,
+        screen: String,
+        lyricsFromNowPlaying: Boolean,
+    ) {
+        val safe = when (screen) {
+            SavedNavState.SCREEN_NOW_PLAYING,
+            SavedNavState.SCREEN_LYRICS -> screen
+            else -> SavedNavState.SCREEN_LIBRARY
+        }
+        context.libraryDataStore.edit {
+            it[KEY_ACTIVE_SCREEN] = safe
+            it[KEY_LYRICS_FROM_NP] = lyricsFromNowPlaying
+        }
+    }
+
+    suspend fun saveScrollPositions(context: Context, positions: Map<String, ScrollPos>) {
+        val encoded = encodeScrollPositions(positions)
+        context.libraryDataStore.edit {
+            it[KEY_SCROLL_POSITIONS] = encoded
+        }
+    }
 
     fun observeSort(context: Context): Flow<SortMode> =
         context.libraryDataStore.data.map { prefs ->
@@ -102,7 +236,10 @@ object LibraryPrefs {
         context.libraryDataStore.data.map { prefs -> prefs[KEY_FOLDER_VIEW] ?: false }
 
     suspend fun saveFolderView(context: Context, enabled: Boolean) {
-        context.libraryDataStore.edit { it[KEY_FOLDER_VIEW] = enabled }
+        context.libraryDataStore.edit {
+            it[KEY_FOLDER_VIEW] = enabled
+            if (!enabled) it.remove(KEY_OPEN_FOLDER)
+        }
     }
 
     fun observeListDisplayPrefs(context: Context): Flow<ListDisplayPrefs> =

@@ -161,4 +161,23 @@ class CollectionFeaturesTest {
             CollectionRepository.resolveTracks(tracks, excludedLocal, excludeIds = excluded).isEmpty()
         )
     }
+
+    @Test
+    fun scrollKeysDistinguishCollectionsAndFolders() {
+        val allTracksKey = LibraryPrefs.trackScrollKey("all", folderViewEnabled = false, openFolderName = null)
+        val favTracksKey = LibraryPrefs.trackScrollKey("favorites", folderViewEnabled = false, openFolderName = null)
+        val folderTracksKey = LibraryPrefs.trackScrollKey("all", folderViewEnabled = true, openFolderName = "Rock")
+        val allFoldersKey = LibraryPrefs.folderScrollKey("all")
+        val favFoldersKey = LibraryPrefs.folderScrollKey("favorites")
+
+        assertEquals("t:all", allTracksKey)
+        assertEquals("t:favorites", favTracksKey)
+        assertEquals("t:all:Rock", folderTracksKey)
+        assertEquals("f:all", allFoldersKey)
+        assertEquals("f:favorites", favFoldersKey)
+        assertEquals(
+            allTracksKey,
+            LibraryPrefs.trackScrollKey("all", folderViewEnabled = true, openFolderName = null),
+        )
+    }
 }

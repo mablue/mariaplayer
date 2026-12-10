@@ -233,7 +233,15 @@ class PlaybackRepository(private val context: Context) {
 
     suspend fun readLastSession(): ResumeState = PlaybackPrefs.read(context)
 
-    fun seedInitialQueueIfEmpty(tracks: List<Track>, startIndex: Int, startPositionMs: Long) {
+    suspend fun readSavedModes(): ir.mariaplayer.data.PlaybackModes = PlaybackPrefs.readModes(context)
+
+    fun seedInitialQueueIfEmpty(
+        tracks: List<Track>,
+        startIndex: Int,
+        startPositionMs: Long,
+        shuffleEnabled: Boolean = false,
+        repeatMode: Int = Player.REPEAT_MODE_ALL,
+    ) {
         val c = controller ?: return
         if (c.mediaItemCount > 0 || tracks.isEmpty() || startIndex !in tracks.indices) return
         val target = tracks[startIndex]
@@ -242,7 +250,8 @@ class PlaybackRepository(private val context: Context) {
         pendingResumePosMs = safePos
         pendingResumeUntilMs = SystemClock.elapsedRealtime() + 2_500L
         c.setMediaItems(tracks.map(::toMediaItem), startIndex, safePos)
-        c.repeatMode = Player.REPEAT_MODE_ALL
+        c.shuffleModeEnabled = shuffleEnabled
+        c.repeatMode = repeatMode
         c.prepare()
     }
 
@@ -358,6 +367,9 @@ class PlaybackRepository(private val context: Context) {
         } else {
             c.shuffleModeEnabled = !c.shuffleModeEnabled
         }
+        val shuf = c.shuffleModeEnabled
+        val rep = c.repeatMode
+        saveScope.launch { PlaybackPrefs.saveModes(context, shuf, rep) }
         updateSnapshot(c)
     }
 
@@ -368,6 +380,9 @@ class PlaybackRepository(private val context: Context) {
             Player.REPEAT_MODE_ONE -> Player.REPEAT_MODE_OFF
             else -> Player.REPEAT_MODE_ALL
         }
+        val shuf = c.shuffleModeEnabled
+        val rep = c.repeatMode
+        saveScope.launch { PlaybackPrefs.saveModes(context, shuf, rep) }
         updateSnapshot(c)
     }
 
