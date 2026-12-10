@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -175,12 +176,22 @@ fun AddToPlaylistSheet(
                 item {
                     ListItem(
                         headlineContent = {
-                            Text(strings.newPlaylistItem, color = MaterialTheme.colorScheme.primary)
+                            Text(
+                                strings.newPlaylistItem,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         },
                         modifier = Modifier.clickable { newName = ""; newNameDialog = true },
                     )
                 }
-                item { Column(Modifier.padding(top = 16.dp)) {} }
+                item {
+                    Column(
+                        Modifier
+                            .padding(top = 16.dp)
+                            .navigationBarsPadding()
+                    ) {}
+                }
             }
         }
     }

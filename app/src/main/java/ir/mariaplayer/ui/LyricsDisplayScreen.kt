@@ -3,19 +3,25 @@ package ir.mariaplayer.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -26,22 +32,28 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -60,12 +72,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -309,6 +324,10 @@ fun LyricsDisplayScreen(
                 Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val isSubBack = (editingFrom != null && state is DispState.Editing) ||
+                    (state !is DispState.Editing && state !is DispState.Synced &&
+                        state !is DispState.Plain && state !is DispState.NotFound &&
+                        state !is DispState.Error)
                 IconButton(
                     onClick = {
                         val restore = editingFrom
@@ -326,7 +345,9 @@ fun LyricsDisplayScreen(
                     modifier = Modifier.minimumInteractiveComponentSize().testTag("lyrics_back_btn"),
                 ) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_arrow_down),
+                        painter = painterResource(
+                            if (isSubBack) R.drawable.ic_arrow_back else R.drawable.ic_arrow_down
+                        ),
                         contentDescription = strings.lyricsBackBtn,
                         tint = onBg,
                     )
@@ -355,7 +376,6 @@ fun LyricsDisplayScreen(
                         onClick = { onToggleFavorite(currentTrack.id) },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .size(40.dp)
                             .testTag("lyrics_favorite"),
                     ) {
                         Icon(
@@ -372,7 +392,6 @@ fun LyricsDisplayScreen(
                         onClick = { onDeleteRequest(currentTrack) },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .size(40.dp)
                             .testTag("lyrics_trash"),
                     ) {
                         Icon(
@@ -393,7 +412,6 @@ fun LyricsDisplayScreen(
                         },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .size(40.dp)
                             .testTag("lyrics_edit_btn"),
                     ) {
                         Icon(
@@ -408,7 +426,6 @@ fun LyricsDisplayScreen(
                     onClick = { settingsOpen = true },
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .size(40.dp)
                         .testTag("lyrics_settings_btn"),
                 ) {
                     Icon(
@@ -651,6 +668,7 @@ private fun EditForm(
     onPaste: () -> Unit,
 ) {
     val s = LocalStrings.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     Column(
         Modifier
             .fillMaxSize()
@@ -658,6 +676,21 @@ private fun EditForm(
             .padding(horizontal = 24.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+            modifier = Modifier.size(56.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_lyrics),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
         Text(
             s.lyricsScreenTitle,
             color = MaterialTheme.colorScheme.onBackground,
@@ -677,6 +710,7 @@ private fun EditForm(
             onValueChange = onTitleChange,
             label = { Text(s.lyricsTitleLabel) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             modifier = Modifier.fillMaxWidth().testTag("lyrics_title_input"),
         )
         Spacer(Modifier.height(12.dp))
@@ -685,6 +719,13 @@ private fun EditForm(
             onValueChange = onArtistChange,
             label = { Text(s.lyricsArtistLabel) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(
+                onSearch = {
+                    keyboardController?.hide()
+                    if (editTitle.isNotBlank()) onSearch()
+                }
+            ),
             modifier = Modifier.fillMaxWidth().testTag("lyrics_artist_input"),
         )
         Spacer(Modifier.height(16.dp))
@@ -694,37 +735,45 @@ private fun EditForm(
         }
         if (folder.isNotBlank()) FieldBlock(s.lyricsFolderLabel, folder)
         Spacer(Modifier.height(24.dp))
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = if (editTitle.isNotBlank()) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.surfaceVariant,
+        Button(
+            onClick = {
+                keyboardController?.hide()
+                onSearch()
+            },
+            enabled = editTitle.isNotBlank(),
+            shape = RoundedCornerShape(18.dp),
             modifier = Modifier
-                .clickable(enabled = editTitle.isNotBlank(), onClick = onSearch)
+                .fillMaxWidth()
+                .height(50.dp)
                 .testTag("lyrics_search_submit"),
         ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_search),
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
             Text(
                 s.lyricsSearchBtn,
-                color = if (editTitle.isNotBlank()) MaterialTheme.colorScheme.onPrimary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
             )
         }
-        Spacer(Modifier.height(12.dp))
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = {
+                keyboardController?.hide()
+                onPaste()
+            },
+            shape = RoundedCornerShape(18.dp),
             modifier = Modifier
-                .clickable(onClick = onPaste)
+                .fillMaxWidth()
+                .height(48.dp)
                 .testTag("lyrics_paste_open"),
         ) {
             Text(
                 s.lyricsPasteBtn,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(horizontal = 26.dp, vertical = 12.dp),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.labelLarge,
             )
         }
         Spacer(Modifier.height(32.dp))
@@ -767,7 +816,7 @@ private fun ResultsListBody(
         ) {
             IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_arrow_down),
+                    painter = painterResource(R.drawable.ic_arrow_back),
                     contentDescription = s.lyricsBackBtn,
                     tint = MaterialTheme.colorScheme.onBackground,
                 )
@@ -809,7 +858,7 @@ private fun ResultCard(r: LyricsResult, onClick: () -> Unit) {
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
     ) {
@@ -901,7 +950,7 @@ private fun PreviewBody(
         ) {
             IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_arrow_down),
+                    painter = painterResource(R.drawable.ic_arrow_back),
                     contentDescription = s.lyricsBackBtn,
                     tint = MaterialTheme.colorScheme.onBackground,
                 )
@@ -948,28 +997,34 @@ private fun PreviewBody(
         Surface(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
             shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onBack) {
+                OutlinedButton(
+                    onClick = onBack,
+                    shape = RoundedCornerShape(16.dp),
+                ) {
                     Text(s.lyricsBackBtn)
                 }
                 Spacer(Modifier.weight(1f))
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable(onClick = onConfirm).testTag("lyrics_use_this"),
+                Button(
+                    onClick = onConfirm,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.testTag("lyrics_use_this"),
                 ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_check),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                        "✓ ${s.lyricsUseThisBtn}",
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                        style = MaterialTheme.typography.labelLarge,
+                        s.lyricsUseThisBtn,
                         fontWeight = FontWeight.Bold,
                     )
                 }
@@ -1036,13 +1091,19 @@ private fun SyncedLine(
     } else {
         Color(prefs.colorActive)
     }
-    val lineColor = if (isActive) activeColor else MaterialTheme.colorScheme.onBackground.copy(alpha = alpha)
+    val targetLineColor = if (isActive) activeColor else MaterialTheme.colorScheme.onBackground.copy(alpha = alpha)
+    val lineColor by animateColorAsState(targetValue = targetLineColor, label = "lyricsLineColor")
+    val lineScale by animateFloatAsState(targetValue = if (isActive) 1.03f else 1f, label = "lyricsLineScale")
 
     Column(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 10.dp),
+            .padding(horizontal = 24.dp, vertical = 10.dp)
+            .graphicsLayer {
+                scaleX = lineScale
+                scaleY = lineScale
+            },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
@@ -1122,6 +1183,7 @@ private fun PlainBody(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NotFoundBody(
     onEdit: () -> Unit,
@@ -1134,11 +1196,27 @@ private fun NotFoundBody(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.padding(horizontal = 24.dp),
         ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.size(64.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_lyrics),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
             Text(
                 s.lyricsNotFoundTitle,
                 color = MaterialTheme.colorScheme.onBackground,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(6.dp))
             Text(
@@ -1147,11 +1225,20 @@ private fun NotFoundBody(
                 style = MaterialTheme.typography.bodySmall,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(18.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ChipButton(s.lyricsEditBtn, onEdit)
-                ChipButton(s.lyricsPasteShort, onPaste)
-                ChipButton(s.lyricsGoogleBtn, onGoogle)
+            Spacer(Modifier.height(20.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilledTonalButton(onClick = onEdit, shape = RoundedCornerShape(16.dp)) {
+                    Text(s.lyricsEditBtn)
+                }
+                FilledTonalButton(onClick = onPaste, shape = RoundedCornerShape(16.dp)) {
+                    Text(s.lyricsPasteShort)
+                }
+                OutlinedButton(onClick = onGoogle, shape = RoundedCornerShape(16.dp)) {
+                    Text(s.lyricsGoogleBtn)
+                }
             }
         }
     }
@@ -1190,32 +1277,25 @@ private fun PasteSheetBody(onCancel: () -> Unit, onSave: (String) -> Unit) {
             maxLines = 20,
             modifier = Modifier.fillMaxWidth(),
         )
-        Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.clickable(onClick = onCancel),
+        Spacer(Modifier.height(20.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OutlinedButton(
+                onClick = onCancel,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.weight(1f).height(48.dp),
             ) {
-                Text(
-                    s.cancelLabel,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
-                )
+                Text(s.cancelLabel)
             }
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = if (text.isNotBlank()) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.clickable(enabled = text.isNotBlank()) { onSave(text) },
+            Button(
+                onClick = { onSave(text) },
+                enabled = text.isNotBlank(),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.weight(1f).height(48.dp),
             ) {
-                Text(
-                    s.lyricsSaveBtn,
-                    color = if (text.isNotBlank()) MaterialTheme.colorScheme.onPrimary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 10.dp),
-                    fontWeight = FontWeight.Bold,
-                )
+                Text(s.lyricsSaveBtn, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -1225,35 +1305,41 @@ private fun PasteSheetBody(onCancel: () -> Unit, onSave: (String) -> Unit) {
 private fun ErrorBody(msg: String, onRetry: () -> Unit, onEdit: () -> Unit) {
     val s = LocalStrings.current
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 24.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.size(56.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_close),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
             Text(
                 "${s.lyricsErrorPrefix}$msg",
                 color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 24.dp),
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ChipButton(s.lyricsRetryBtn, onRetry)
-                ChipButton(s.lyricsEditBtn, onEdit)
+                FilledTonalButton(onClick = onRetry, shape = RoundedCornerShape(16.dp)) {
+                    Text(s.lyricsRetryBtn)
+                }
+                OutlinedButton(onClick = onEdit, shape = RoundedCornerShape(16.dp)) {
+                    Text(s.lyricsEditBtn)
+                }
             }
         }
-    }
-}
-
-@Composable
-private fun ChipButton(label: String, onClick: () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        modifier = Modifier.clickable(onClick = onClick),
-    ) {
-        Text(
-            label,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
-        )
     }
 }
 
@@ -1288,7 +1374,7 @@ private fun LyricsControlsBar(
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
         shape = RoundedCornerShape(26.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
         tonalElevation = 2.dp,
     ) {
@@ -1435,7 +1521,11 @@ private fun LyricsControlsBar(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(formatClockTime(positionMs), color = muted, fontSize = 11.sp)
+                    Text(
+                        formatClockTime(positionMs),
+                        color = muted,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    )
                     if (abStartMs != null) {
                         val abLabel = if (abEndMs != null) {
                             "A-B: ${formatClockTime(abStartMs)} ↔ ${formatClockTime(abEndMs)}"
@@ -1449,7 +1539,11 @@ private fun LyricsControlsBar(
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
-                    Text(formatClockTime(durationMs), color = muted, fontSize = 11.sp)
+                    Text(
+                        formatClockTime(durationMs),
+                        color = muted,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    )
                 }
 
                 Spacer(Modifier.height(6.dp))
@@ -1590,15 +1684,61 @@ private fun DisplaySettingsSheet(
     onDismiss: () -> Unit,
 ) {
     val s = LocalStrings.current
+    val isLightBg = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val previewActiveColor = if (prefs.colorActive == 0xFFFFFDF8L) {
+        if (isLightBg) MaterialTheme.colorScheme.primary else Color(0xFFFFFDF8L)
+    } else {
+        Color(prefs.colorActive)
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 8.dp)
+                .navigationBarsPadding()
+        ) {
+            Text(s.lyricsPreviewLabel, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        "♪  Lyrics preview",
+                        color = previewActiveColor,
+                        fontSize = prefs.activeFontSize.coerceAtMost(36).sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Next line in queue",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        fontSize = prefs.fontSize.coerceAtMost(28).sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
             Text(s.lyricsSettingsSize, style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(8.dp))
             Text(
-                s.lyricsSettingsSizeDesc(prefs.fontSize, prefs.activeFontSize),
+                s.lyricsInactiveSizeLabel(prefs.fontSize),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1606,6 +1746,12 @@ private fun DisplaySettingsSheet(
                 value = prefs.fontSize.toFloat(),
                 onValueChange = { onChange(prefs.copy(fontSize = it.toInt().coerceIn(14, 40))) },
                 valueRange = 14f..40f,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                s.lyricsActiveSizeLabel(prefs.activeFontSize),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Slider(
                 value = prefs.activeFontSize.toFloat(),
@@ -1615,7 +1761,7 @@ private fun DisplaySettingsSheet(
             Spacer(Modifier.height(14.dp))
             Text(s.lyricsSettingsActiveColor, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 items(
                     listOf(
                         0xFFFFFDF8L,
@@ -1633,16 +1779,42 @@ private fun DisplaySettingsSheet(
                     )
                 ) { argb ->
                     val swatchColor = if (argb == 0xFFFFFDF8L) MaterialTheme.colorScheme.primary else Color(argb)
+                    val selected = prefs.colorActive == argb
+                    val checkTint = if (swatchColor.luminance() > 0.5f) Color.Black else Color.White
                     Box(
-                        Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(swatchColor)
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
                             .clickable { onChange(prefs.copy(colorActive = argb)) },
-                    )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(swatchColor)
+                                .then(
+                                    if (selected) Modifier.border(
+                                        width = 2.5.dp,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        shape = CircleShape,
+                                    ) else Modifier
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selected) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_check),
+                                    contentDescription = null,
+                                    tint = checkTint,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1661,7 +1833,7 @@ private fun DisplaySettingsSheet(
                 )
             }
             if (prefs.showTranslation) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 Text(s.lyricsSettingsTargetLang, style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(6.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1673,22 +1845,11 @@ private fun DisplaySettingsSheet(
                             "fr" to "Français", "es" to "Español",
                         )
                     ) { (code, label) ->
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = if (prefs.translationLang == code)
-                                MaterialTheme.colorScheme.primaryContainer
-                            else
-                                MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.clickable {
-                                onChange(prefs.copy(translationLang = code))
-                            },
-                        ) {
-                            Text(
-                                label,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        }
+                        FilterChip(
+                            selected = prefs.translationLang == code,
+                            onClick = { onChange(prefs.copy(translationLang = code)) },
+                            label = { Text(label) },
+                        )
                     }
                 }
             }

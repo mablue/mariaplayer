@@ -1,10 +1,12 @@
 package ir.mariaplayer.ui
 
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +23,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,6 +33,7 @@ import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -54,6 +59,7 @@ private data class SmartPreset(
     val conditions: List<CollectionRule>,
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CollectionRuleEditor(
     title: String,
@@ -126,7 +132,13 @@ fun CollectionRuleEditor(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title, fontWeight = FontWeight.Bold) },
+        title = {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+        },
         text = {
             Column(
                 Modifier
@@ -140,11 +152,10 @@ fun CollectionRuleEditor(
                     color = MaterialTheme.colorScheme.secondary,
                 )
                 Spacer(Modifier.height(6.dp))
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     presets.forEach { preset ->
                         SuggestionChip(
@@ -166,8 +177,15 @@ fun CollectionRuleEditor(
                     label = { Text(strings.listNameLabel) },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { exclude = !exclude }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Checkbox(checked = exclude, onCheckedChange = { exclude = it })
                     Text(strings.excludeOthersLabel, style = MaterialTheme.typography.bodySmall)
                 }
@@ -199,14 +217,21 @@ fun CollectionRuleEditor(
                 Spacer(Modifier.height(10.dp))
 
                 if (conditions.size > 1) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(strings.matchLogicLabel, style = MaterialTheme.typography.labelMedium)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            strings.matchLogicLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                        )
                         FilterChip(
                             selected = combinator == "AND",
                             onClick = { combinator = "AND" },
                             label = { Text(strings.logicAnd) },
                         )
-                        Spacer(Modifier.width(6.dp))
                         FilterChip(
                             selected = combinator == "OR",
                             onClick = { combinator = "OR" },
@@ -232,6 +257,7 @@ fun CollectionRuleEditor(
 
                 AddConditionButton(strings) { newCond -> conditions = conditions + newCond }
                 if (conditions.isEmpty()) {
+                    Spacer(Modifier.height(4.dp))
                     Text(
                         strings.condManualHint,
                         style = MaterialTheme.typography.bodySmall,
@@ -239,13 +265,20 @@ fun CollectionRuleEditor(
                     )
                 }
 
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    strings.previewMatchCount(previewCount),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Medium,
-                )
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        strings.previewMatchCount(previewCount),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
             }
         },
         confirmButton = {
@@ -293,7 +326,10 @@ private fun ConditionRow(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = onRemove, modifier = Modifier.size(28.dp)) {
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier.minimumInteractiveComponentSize(),
+            ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_close),
                     contentDescription = strings.deleteLabel,
@@ -398,7 +434,10 @@ private fun PatternFields(
 private fun AddConditionButton(strings: AppStrings, onAdd: (CollectionRule) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { expanded = true }) {
+        FilledTonalButton(
+            onClick = { expanded = true },
+            shape = MaterialTheme.shapes.medium,
+        ) {
             Text(strings.addConditionBtn)
         }
         DropdownMenu(

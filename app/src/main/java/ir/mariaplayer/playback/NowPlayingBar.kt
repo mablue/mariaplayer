@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -87,7 +88,8 @@ fun NowPlayingBar(
 
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
-    var swipeDelta by remember { mutableFloatStateOf(0f) }
+    var swipeDeltaX by remember { mutableFloatStateOf(0f) }
+    var swipeDeltaY by remember { mutableFloatStateOf(0f) }
 
     val shownPositionMs: Long =
         if (dragging && state.durationMs > 0)
@@ -101,27 +103,41 @@ fun NowPlayingBar(
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.97f),
             contentColor = MaterialTheme.colorScheme.onSurface,
-            tonalElevation = 6.dp,
+            tonalElevation = 8.dp,
+            shadowElevation = 6.dp,
             border = BorderStroke(
                 1.dp,
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.34f),
             ),
             modifier = Modifier
                 .fillMaxWidth()
                 .pointerInput(state.trackId) {
                     detectHorizontalDragGestures(
-                        onDragStart = { swipeDelta = 0f },
-                        onHorizontalDrag = { _, dragAmount -> swipeDelta += dragAmount },
+                        onDragStart = { swipeDeltaX = 0f },
+                        onHorizontalDrag = { _, dragAmount -> swipeDeltaX += dragAmount },
                         onDragEnd = {
-                            if (swipeDelta > 110f && state.hasPrev) repository.skipPrevious()
-                            else if (swipeDelta < -110f && state.hasNext) repository.skipNext()
-                            swipeDelta = 0f
+                            if (swipeDeltaX > 110f && state.hasPrev) repository.skipPrevious()
+                            else if (swipeDeltaX < -110f && state.hasNext) repository.skipNext()
+                            swipeDeltaX = 0f
                         },
-                        onDragCancel = { swipeDelta = 0f },
+                        onDragCancel = { swipeDeltaX = 0f },
                     )
+                }
+                .pointerInput(onExpand) {
+                    if (onExpand != null) {
+                        detectVerticalDragGestures(
+                            onDragStart = { swipeDeltaY = 0f },
+                            onVerticalDrag = { _, dragAmount -> swipeDeltaY += dragAmount },
+                            onDragEnd = {
+                                if (swipeDeltaY < -70f) onExpand()
+                                swipeDeltaY = 0f
+                            },
+                            onDragCancel = { swipeDeltaY = 0f },
+                        )
+                    }
                 },
         ) {
             Column(
@@ -130,25 +146,43 @@ fun NowPlayingBar(
                     .background(
                         Brush.horizontalGradient(
                             listOf(
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
                                 Color.Transparent,
                                 MaterialTheme.colorScheme.secondary.copy(alpha = 0.06f),
                             )
                         )
                     ),
             ) {
+                if (onExpand != null) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { onExpand() }
+                            .padding(top = 6.dp, bottom = 2.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .width(32.dp)
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+                        )
+                    }
+                }
+
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(start = 10.dp, end = 6.dp, top = 8.dp),
+                        .clickable(enabled = onExpand != null) { onExpand?.invoke() }
+                        .padding(start = 12.dp, end = 6.dp, top = if (onExpand != null) 2.dp else 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         Modifier
-                            .size(46.dp)
+                            .size(44.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable(enabled = onExpand != null) { onExpand?.invoke() },
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (art != null) {
@@ -163,7 +197,7 @@ fun NowPlayingBar(
                                 painter = painterResource(R.drawable.ic_playlist),
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
@@ -171,8 +205,7 @@ fun NowPlayingBar(
                     Column(
                         Modifier
                             .weight(1f)
-                            .padding(horizontal = 10.dp)
-                            .clickable(enabled = onExpand != null) { onExpand?.invoke() },
+                            .padding(horizontal = 10.dp),
                     ) {
                         Text(
                             state.title,
@@ -195,18 +228,19 @@ fun NowPlayingBar(
 
                     IconButton(
                         onClick = onLyricsClick,
-                        modifier = Modifier.minimumInteractiveComponentSize().size(42.dp),
+                        modifier = Modifier.minimumInteractiveComponentSize(),
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_lyrics),
                             contentDescription = "Lyrics",
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(21.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
 
                     Box(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .size(44.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.primary)
@@ -225,15 +259,14 @@ fun NowPlayingBar(
                     }
 
                     if (onExpand != null) {
-                        Spacer(Modifier.width(2.dp))
                         IconButton(
                             onClick = onExpand,
-                            modifier = Modifier.minimumInteractiveComponentSize().size(42.dp),
+                            modifier = Modifier.minimumInteractiveComponentSize(),
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_arrow_up),
                                 contentDescription = "Open player",
-                                modifier = Modifier.size(22.dp),
+                                modifier = Modifier.size(21.dp),
                                 tint = MaterialTheme.colorScheme.primary,
                             )
                         }
@@ -241,16 +274,15 @@ fun NowPlayingBar(
                 }
 
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    // Row 2: Full-width seekbar with timestamps
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(start = 12.dp, end = 12.dp, top = 2.dp),
+                            .padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             formatTime(shownPositionMs),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -276,17 +308,16 @@ fun NowPlayingBar(
 
                         Text(
                             formatTime(state.durationMs),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
 
-                    // Row 3: Spacious, driving-friendly transport & seek step pills
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(start = 12.dp, end = 12.dp, bottom = 8.dp, top = 2.dp),
+                            .padding(start = 10.dp, end = 10.dp, bottom = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -295,7 +326,6 @@ fun NowPlayingBar(
                             enabled = state.hasPrev,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .size(44.dp)
                                 .testTag("mini_prev"),
                         ) {
                             Icon(
@@ -304,7 +334,7 @@ fun NowPlayingBar(
                                 tint = MaterialTheme.colorScheme.onSurface.copy(
                                     alpha = if (state.hasPrev) 0.92f else 0.32f
                                 ),
-                                modifier = Modifier.size(24.dp),
+                                modifier = Modifier.size(23.dp),
                             )
                         }
 
@@ -329,7 +359,6 @@ fun NowPlayingBar(
                             enabled = state.hasNext,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .size(44.dp)
                                 .testTag("mini_next"),
                         ) {
                             Icon(
@@ -338,7 +367,7 @@ fun NowPlayingBar(
                                 tint = MaterialTheme.colorScheme.onSurface.copy(
                                     alpha = if (state.hasNext) 0.92f else 0.32f
                                 ),
-                                modifier = Modifier.size(24.dp),
+                                modifier = Modifier.size(23.dp),
                             )
                         }
                     }
@@ -365,7 +394,7 @@ private fun SeekPill(
 
     Box(
         modifier
-            .height(24.dp)
+            .height(26.dp)
             .pointerInput(durationMs) {
                 detectTapGestures { offset ->
                     if (durationMs > 0) {
@@ -393,7 +422,7 @@ private fun SeekPill(
             },
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val trackH = 3.dp.toPx()
+            val trackH = 3.5.dp.toPx()
             val thumbR = if (dragging) 7.dp.toPx() else 5.dp.toPx()
             val cy = size.height / 2f
             val fraction = when {

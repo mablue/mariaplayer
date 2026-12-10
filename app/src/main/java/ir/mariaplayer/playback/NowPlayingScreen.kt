@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -37,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -47,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -123,6 +127,7 @@ fun NowPlayingScreen(
     var speedMenuOpen by remember { mutableStateOf(false) }
     var sleepMenuOpen by remember { mutableStateOf(false) }
     var bookmarkDialogOpen by remember { mutableStateOf(false) }
+    var dragDownDelta by remember { mutableFloatStateOf(0f) }
 
     if (bookmarkDialogOpen && currentTrack != null) {
         BookmarksDialog(
@@ -147,7 +152,7 @@ fun NowPlayingScreen(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
                             Color.Transparent,
                             MaterialTheme.colorScheme.secondary.copy(alpha = 0.08f),
                         )
@@ -165,7 +170,19 @@ fun NowPlayingScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Row(
-                    Modifier.fillMaxWidth(),
+                    Modifier
+                        .fillMaxWidth()
+                        .pointerInput(onClose) {
+                            detectVerticalDragGestures(
+                                onDragStart = { dragDownDelta = 0f },
+                                onVerticalDrag = { _, dy -> dragDownDelta += dy },
+                                onDragEnd = {
+                                    if (dragDownDelta > 90f) onClose()
+                                    dragDownDelta = 0f
+                                },
+                                onDragCancel = { dragDownDelta = 0f },
+                            )
+                        },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(
@@ -237,50 +254,69 @@ fun NowPlayingScreen(
 
                 Spacer(Modifier.height(10.dp))
 
-                Surface(
-                    shape = RoundedCornerShape(26.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shadowElevation = 10.dp,
-                    modifier = Modifier
-                        .fillMaxWidth(0.68f)
-                        .widthIn(max = 260.dp)
-                        .aspectRatio(1f),
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = null,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop,
-                            )
-                        } else {
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
-                                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.72f),
-                                            )
-                                        )
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    state.title.take(1).uppercase().ifBlank { "♪" },
-                                    fontSize = 68.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
+                    Box(
+                        Modifier
+                            .fillMaxWidth(0.80f)
+                            .widthIn(max = 310.dp)
+                            .aspectRatio(1f)
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                        Color.Transparent,
+                                    )
                                 )
+                            )
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 14.dp,
+                        modifier = Modifier
+                            .fillMaxWidth(0.72f)
+                            .widthIn(max = 276.dp)
+                            .aspectRatio(1f),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = null,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop,
+                                )
+                            } else {
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.82f),
+                                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.74f),
+                                                )
+                                            )
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        state.title.take(1).uppercase().ifBlank { "♪" },
+                                        fontSize = 68.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(18.dp))
 
                 Text(
                     state.title.ifBlank { "—" },
@@ -321,6 +357,7 @@ fun NowPlayingScreen(
                     ) {
                         Text(
                             formatClockTime(state.positionMs),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             fontSize = 12.sp,
                             color = onMuted,
                         )
@@ -339,6 +376,7 @@ fun NowPlayingScreen(
                         }
                         Text(
                             formatClockTime(state.durationMs),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             fontSize = 12.sp,
                             color = onMuted,
                         )
@@ -346,25 +384,12 @@ fun NowPlayingScreen(
 
                     Spacer(Modifier.height(14.dp))
 
+                    // Primary 5-button transport row: fits comfortably without crowding on any screen width
                     Row(
                         Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(
-                            onClick = { repo.toggleShuffle(allTracks ?: emptyList()) },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("now_playing_shuffle"),
-                        ) {
-                            Icon(
-                                painterResource(R.drawable.ic_shuffle),
-                                contentDescription = s.shuffleDesc,
-                                tint = if (state.shuffleEnabled) MaterialTheme.colorScheme.primary
-                                else onMuted,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
                         IconButton(
                             onClick = { repo.skipPrevious() },
                             enabled = state.hasPrev,
@@ -381,35 +406,37 @@ fun NowPlayingScreen(
                         }
                         SeekStepButton(
                             seconds = -15,
-                            sizeDp = 54.dp,
+                            sizeDp = 50.dp,
                             onClick = { repo.seekRelative(-15_000L) },
                             contentDescription = "Rewind 15 seconds",
                             modifier = Modifier.testTag("now_playing_rew15"),
                         )
 
-                        Box(
-                            Modifier
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            shadowElevation = 8.dp,
+                            onClick = { repo.togglePlayPause() },
+                            modifier = Modifier
                                 .size(68.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
-                                .clickable { repo.togglePlayPause() }
                                 .testTag("now_playing_play_pause"),
-                            contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                painterResource(
-                                    if (state.isPlaying) R.drawable.ic_pause
-                                    else R.drawable.ic_play_arrow
-                                ),
-                                contentDescription = if (state.isPlaying) "Pause" else "Play",
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(36.dp),
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    painterResource(
+                                        if (state.isPlaying) R.drawable.ic_pause
+                                        else R.drawable.ic_play_arrow
+                                    ),
+                                    contentDescription = if (state.isPlaying) "Pause" else "Play",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(36.dp),
+                                )
+                            }
                         }
 
                         SeekStepButton(
                             seconds = 30,
-                            sizeDp = 54.dp,
+                            sizeDp = 50.dp,
                             onClick = { repo.seekRelative(30_000L) },
                             contentDescription = "Forward 30 seconds",
                             modifier = Modifier.testTag("now_playing_fwd30"),
@@ -428,33 +455,46 @@ fun NowPlayingScreen(
                                 modifier = Modifier.size(30.dp),
                             )
                         }
-                        IconButton(
-                            onClick = { repo.cycleRepeatMode() },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("now_playing_repeat"),
-                        ) {
-                            val repIcon = if (state.repeatMode == Player.REPEAT_MODE_ONE) {
-                                R.drawable.ic_repeat_one
-                            } else {
-                                R.drawable.ic_repeat
-                            }
-                            val repTint = if (state.repeatMode == Player.REPEAT_MODE_OFF) {
-                                onMuted.copy(alpha = 0.4f)
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            }
-                            Icon(
-                                painterResource(repIcon),
-                                contentDescription = "Repeat mode",
-                                tint = repTint,
-                                modifier = Modifier.size(22.dp),
-                            )
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    // Playback Mode Row (Shuffle + Repeat) cleanly separated from transport
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ModeTogglePill(
+                            iconRes = R.drawable.ic_shuffle,
+                            label = s.shuffleDesc,
+                            active = state.shuffleEnabled,
+                            onClick = { repo.toggleShuffle(allTracks ?: emptyList()) },
+                            modifier = Modifier.testTag("now_playing_shuffle"),
+                        )
+
+                        val repIcon = if (state.repeatMode == Player.REPEAT_MODE_ONE) {
+                            R.drawable.ic_repeat_one
+                        } else {
+                            R.drawable.ic_repeat
                         }
+                        val repActive = state.repeatMode != Player.REPEAT_MODE_OFF
+                        val repLabel = when (state.repeatMode) {
+                            Player.REPEAT_MODE_ONE -> "Repeat 1"
+                            Player.REPEAT_MODE_ALL -> "Repeat All"
+                            else -> "Repeat"
+                        }
+                        ModeTogglePill(
+                            iconRes = repIcon,
+                            label = repLabel,
+                            active = repActive,
+                            onClick = { repo.cycleRepeatMode() },
+                            modifier = Modifier.testTag("now_playing_repeat"),
+                        )
                     }
                 }
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(16.dp))
 
                 // Non-scrolling 2x3 action grid: every tool visible at a glance with icon + label
                 Column(
@@ -583,6 +623,49 @@ fun NowPlayingScreen(
 }
 
 @Composable
+private fun ModeTogglePill(
+    @DrawableRes iconRes: Int,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = if (active) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            1.dp,
+            if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        ),
+        modifier = modifier.minimumInteractiveComponentSize(),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                painterResource(iconRes),
+                contentDescription = label,
+                tint = if (active) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                color = if (active) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
 private fun PlayerActionTile(
     @DrawableRes iconRes: Int,
     label: String,
@@ -595,12 +678,12 @@ private fun PlayerActionTile(
     val container = when {
         active -> MaterialTheme.colorScheme.primaryContainer
         destructive -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
-        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+        else -> MaterialTheme.colorScheme.surfaceContainer
     }
     val border = when {
         active -> MaterialTheme.colorScheme.primary
         destructive -> MaterialTheme.colorScheme.error.copy(alpha = 0.42f)
-        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
     }
     val fg = when {
         !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
@@ -617,7 +700,7 @@ private fun PlayerActionTile(
         enabled = enabled,
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .heightIn(min = 56.dp),
+            .heightIn(min = 58.dp),
     ) {
         Column(
             Modifier.padding(horizontal = 6.dp, vertical = 8.dp),

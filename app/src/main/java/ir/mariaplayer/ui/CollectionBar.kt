@@ -1,5 +1,7 @@
 package ir.mariaplayer.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -7,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,27 +69,29 @@ fun CollectionBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 6.dp, end = 6.dp),
+                .padding(start = 8.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             LazyRow(
                 modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(end = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 items(collections, key = { it.id }) { c ->
                     val selected = c.id == selectedId
-                    val contentColor = if (selected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
+                    val contentColor by animateColorAsState(
+                        targetValue = if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = tween(180),
+                        label = "tabColor",
+                    )
                     val count = counts[c.id]
 
                     Column(
                         modifier = Modifier
                             .width(IntrinsicSize.Max)
-                            .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
+                            .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
                             .combinedClickable(
                                 onClick = { onSelect(c) },
                                 onLongClick = { onLongPress(c) },
@@ -94,7 +100,7 @@ fun CollectionBar(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Row(
-                            modifier = Modifier.padding(vertical = 10.dp),
+                            modifier = Modifier.padding(vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -111,7 +117,7 @@ fun CollectionBar(
                                     color = if (selected) {
                                         MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                                     } else {
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f)
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
                                     },
                                 ) {
                                     Text(
@@ -140,28 +146,24 @@ fun CollectionBar(
 
             IconButton(
                 onClick = onAdd,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(36.dp),
+                modifier = Modifier.minimumInteractiveComponentSize(),
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_add),
                     contentDescription = strings.newSmartListTitle,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(21.dp),
                 )
             }
             IconButton(
                 onClick = onManageTabs,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(36.dp),
+                modifier = Modifier.minimumInteractiveComponentSize(),
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_edit),
                     contentDescription = strings.manageTabsTitle,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(19.dp),
                 )
             }
         }
@@ -191,144 +193,163 @@ fun ManageTabsDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(s.manageTabsTitle, fontWeight = FontWeight.Bold)
-                TextButton(onClick = {
-                    onDismiss()
-                    onAddCollection()
-                }) {
-                    Text("+ ${s.smartListChip}")
-                }
-            }
+            Text(
+                s.manageTabsTitle,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
         },
         text = {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 380.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (fixedFirst != null) {
-                    item(key = fixedFirst.id) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                fixedFirst.displayLabel(s),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(
-                                onClick = {
-                                    onDismiss()
-                                    onEditCollection(fixedFirst)
-                                },
-                                modifier = Modifier.size(36.dp),
+            Column(Modifier.fillMaxWidth()) {
+                FilledTonalButton(
+                    onClick = {
+                        onDismiss()
+                        onAddCollection()
+                    },
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_add),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(s.smartListChip)
+                }
+                Spacer(Modifier.height(10.dp))
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (fixedFirst != null) {
+                        item(key = fixedFirst.id) {
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_edit),
-                                    contentDescription = s.editTabLabel,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        fixedFirst.displayLabel(s),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            onDismiss()
+                                            onEditCollection(fixedFirst)
+                                        },
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_edit),
+                                            contentDescription = s.editTabLabel,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
-                }
-                itemsIndexed(movable, key = { _, item -> item.id }) { idx, coll ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f))
-                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                coll.displayLabel(s),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (coll.isParametric) {
-                                Text(
-                                    s.smartPlaylistTag,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                )
+                    itemsIndexed(movable, key = { _, item -> item.id }) { idx, coll ->
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        coll.displayLabel(s),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (coll.isParametric) {
+                                        Text(
+                                            s.smartPlaylistTag,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (idx > 0) {
+                                            val next = movable.toMutableList().apply {
+                                                val tmp = this[idx - 1]
+                                                this[idx - 1] = this[idx]
+                                                this[idx] = tmp
+                                            }
+                                            movable = next
+                                            onReorder(
+                                                listOfNotNull(fixedFirst?.id) + next.map { it.id }
+                                            )
+                                        }
+                                    },
+                                    enabled = idx > 0,
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_arrow_up),
+                                        contentDescription = s.moveUpLabel,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (idx < movable.lastIndex) {
+                                            val next = movable.toMutableList().apply {
+                                                val tmp = this[idx + 1]
+                                                this[idx + 1] = this[idx]
+                                                this[idx] = tmp
+                                            }
+                                            movable = next
+                                            onReorder(
+                                                listOfNotNull(fixedFirst?.id) + next.map { it.id }
+                                            )
+                                        }
+                                    },
+                                    enabled = idx < movable.lastIndex,
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_arrow_down),
+                                        contentDescription = s.moveDownLabel,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        onDismiss()
+                                        onEditCollection(coll)
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_edit),
+                                        contentDescription = s.editTabLabel,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
-                        }
-                        IconButton(
-                            onClick = {
-                                if (idx > 0) {
-                                    val next = movable.toMutableList().apply {
-                                        val tmp = this[idx - 1]
-                                        this[idx - 1] = this[idx]
-                                        this[idx] = tmp
-                                    }
-                                    movable = next
-                                    onReorder(
-                                        listOfNotNull(fixedFirst?.id) + next.map { it.id }
-                                    )
-                                }
-                            },
-                            enabled = idx > 0,
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_arrow_up),
-                                contentDescription = s.moveUpLabel,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                if (idx < movable.lastIndex) {
-                                    val next = movable.toMutableList().apply {
-                                        val tmp = this[idx + 1]
-                                        this[idx + 1] = this[idx]
-                                        this[idx] = tmp
-                                    }
-                                    movable = next
-                                    onReorder(
-                                        listOfNotNull(fixedFirst?.id) + next.map { it.id }
-                                    )
-                                }
-                            },
-                            enabled = idx < movable.lastIndex,
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_arrow_down),
-                                contentDescription = s.moveDownLabel,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                onDismiss()
-                                onEditCollection(coll)
-                            },
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_edit),
-                                contentDescription = s.editTabLabel,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
                         }
                     }
                 }

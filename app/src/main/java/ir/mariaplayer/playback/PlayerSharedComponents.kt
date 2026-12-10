@@ -13,11 +13,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,9 +40,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -48,6 +51,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -69,16 +74,20 @@ fun SeekStepButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
-    sizeDp: Dp = 54.dp,
+    sizeDp: Dp = 52.dp,
     contentDescription: String? = null,
 ) {
     val isForward = seconds > 0
     val absSec = abs(seconds)
     val contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-    val containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+    val containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f)
     val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        val descModifier = if (contentDescription != null) {
+            modifier.semantics { this.contentDescription = contentDescription }
+        } else modifier
+
         if (compact) {
             Surface(
                 onClick = onClick,
@@ -86,10 +95,10 @@ fun SeekStepButton(
                 color = containerColor,
                 contentColor = contentColor,
                 border = BorderStroke(1.dp, borderColor),
-                modifier = modifier
+                modifier = descModifier
                     .minimumInteractiveComponentSize()
                     .height(40.dp)
-                    .width(70.dp),
+                    .width(72.dp),
             ) {
                 Row(
                     Modifier
@@ -138,7 +147,7 @@ fun SeekStepButton(
                 color = containerColor,
                 contentColor = contentColor,
                 border = BorderStroke(1.dp, borderColor),
-                modifier = modifier
+                modifier = descModifier
                     .minimumInteractiveComponentSize()
                     .size(sizeDp),
             ) {
@@ -149,12 +158,12 @@ fun SeekStepButton(
                     SeekArcIcon(
                         isForward = isForward,
                         tint = contentColor,
-                        strokeDp = 2.3.dp,
+                        strokeDp = 2.2.dp,
                         modifier = Modifier.size(sizeDp * 0.68f),
                     )
                     Text(
                         text = absSec.toString(),
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = contentColor,
                         maxLines = 1,
@@ -186,12 +195,10 @@ private fun SeekArcIcon(
         val sweepDeg: Float
         val tipAngleDeg: Float
         if (!isForward) {
-            // Arrow tip near 11:30 pointing counter-clockwise, arc wraps down around right/bottom/left
             startDeg = -105f
             sweepDeg = 275f
             tipAngleDeg = -105f
         } else {
-            // Arrow tip near 12:30 pointing clockwise, arc wraps down around left/bottom/right
             startDeg = -75f
             sweepDeg = -275f
             tipAngleDeg = -75f
@@ -210,7 +217,6 @@ private fun SeekArcIcon(
         val theta = tipAngleDeg * (PI / 180.0)
         val ux = cos(theta).toFloat()
         val uy = sin(theta).toFloat()
-        // Tangent in direction of arrow movement
         val tx = if (!isForward) uy else -uy
         val ty = if (!isForward) -ux else ux
 
@@ -381,7 +387,13 @@ fun BookmarksDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(s.bookmarksTitle) },
+        title = {
+            Text(
+                s.bookmarksTitle,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+        },
         text = {
             Column(Modifier.fillMaxWidth()) {
                 Row(
@@ -402,7 +414,7 @@ fun BookmarksDialog(
                             onAddBookmark(trackId, positionMs, newBookmarkLabel)
                             newBookmarkLabel = ""
                         },
-                    ) { Text(s.bookmarkAdd) }
+                    ) { Text(s.bookmarkAdd, fontWeight = FontWeight.SemiBold) }
                 }
                 Spacer(Modifier.height(12.dp))
                 if (bookmarks.isEmpty()) {
@@ -412,39 +424,53 @@ fun BookmarksDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
-                    bookmarks.forEach { bm ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    onSeekTo(bm.positionMs)
-                                    onDismiss()
-                                }
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                formatClockTime(bm.positionMs),
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                bm.label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(
-                                onClick = { onRemoveBookmark(trackId, bm.id) },
-                                modifier = Modifier.minimumInteractiveComponentSize().size(32.dp),
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        bookmarks.forEach { bm ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Icon(
-                                    painterResource(R.drawable.ic_close),
-                                    contentDescription = s.deleteLabel,
-                                    modifier = Modifier.size(16.dp),
-                                )
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            onSeekTo(bm.positionMs)
+                                            onDismiss()
+                                        }
+                                        .padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        formatClockTime(bm.positionMs),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        bm.label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    IconButton(
+                                        onClick = { onRemoveBookmark(trackId, bm.id) },
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        Icon(
+                                            painterResource(R.drawable.ic_close),
+                                            contentDescription = s.deleteLabel,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

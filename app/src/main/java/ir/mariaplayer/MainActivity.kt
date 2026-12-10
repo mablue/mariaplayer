@@ -21,15 +21,17 @@ import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -51,10 +53,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -96,9 +103,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -166,7 +176,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-            MariaPlayerTheme(darkTheme = isDark) {
+            MariaPlayerTheme(darkTheme = isDark, isRtl = uiState.isRtl) {
                 CompositionLocalProvider(
                     LocalStrings provides uiState.strings,
                     LocalLayoutDirection provides if (uiState.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
@@ -738,6 +748,7 @@ private fun AppRoot(
                     viewModel.trashTracks(ids)
                     Toast.makeText(context, s.movedBulkToTrashToast(ids.size), Toast.LENGTH_SHORT).show()
                 },
+                onAddTrackToPlaylist = { t -> pendingTrackForPlaylist = t },
             )
         }
 
@@ -763,7 +774,10 @@ private fun ListDisplayOptionsDialog(
         onDismissRequest = onDismiss,
         title = { Text(s.displayOptionsTitle, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 DisplayToggleRow(s.displayAlbumArt, prefs.showAlbumArt) {
                     onChange(prefs.copy(showAlbumArt = it))
                 }
@@ -802,9 +816,10 @@ private fun DisplayToggleRow(
     Row(
         Modifier
             .fillMaxWidth()
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(10.dp))
             .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -891,8 +906,10 @@ private fun LibraryScreen(
     onRestoreAll: () -> Unit,
     onEmptyTrash: () -> Unit,
     onBulkTrash: (List<Long>) -> Unit,
+    onAddTrackToPlaylist: (Track) -> Unit,
 ) {
     val s = LocalStrings.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var sortMenuOpen by remember { mutableStateOf(false) }
     var toolsMenuOpen by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf(false) }
@@ -1039,6 +1056,27 @@ private fun LibraryScreen(
                             }
                         },
                         actions = {
+                            if (visible != null && visible.isNotEmpty()) {
+                                val allSelected = selectedIds.size >= visible.size
+                                IconButton(
+                                    onClick = {
+                                        selectedIds = if (allSelected) {
+                                            emptySet()
+                                        } else {
+                                            visible.mapTo(HashSet()) { it.id }
+                                        }
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                ) {
+                                    Icon(
+                                        painterResource(R.drawable.ic_check),
+                                        s.selectAllLabel,
+                                        tint = if (allSelected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
                             if (canRemoveFromTab && selectedIds.isNotEmpty()) {
                                 TextButton(
                                     onClick = {
@@ -1060,7 +1098,7 @@ private fun LibraryScreen(
                             }
                             IconButton(
                                 onClick = { showBulkDeleteDialog = true },
-                                modifier = Modifier.minimumInteractiveComponentSize().size(40.dp),
+                                modifier = Modifier.minimumInteractiveComponentSize(),
                             ) {
                                 Icon(
                                     painterResource(R.drawable.ic_delete),
@@ -1071,7 +1109,7 @@ private fun LibraryScreen(
                             }
                             IconButton(
                                 onClick = { showBulkAddDialog = true },
-                                modifier = Modifier.minimumInteractiveComponentSize().size(40.dp),
+                                modifier = Modifier.minimumInteractiveComponentSize(),
                             ) {
                                 Icon(
                                     painterResource(R.drawable.ic_playlist),
@@ -1095,7 +1133,7 @@ private fun LibraryScreen(
                                         selectedIds = emptySet()
                                     }
                                 },
-                                modifier = Modifier.minimumInteractiveComponentSize().size(40.dp),
+                                modifier = Modifier.minimumInteractiveComponentSize(),
                             ) {
                                 Icon(
                                     painterResource(R.drawable.ic_share),
@@ -1121,11 +1159,14 @@ private fun LibraryScreen(
                                         searchActive = false
                                         localQuery = ""
                                         onQueryChange("")
+                                        keyboardController?.hide()
                                     },
-                                    modifier = Modifier.testTag("close_search_button"),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("close_search_button"),
                                 ) {
                                     Icon(
-                                        painterResource(R.drawable.ic_close),
+                                        painterResource(R.drawable.ic_arrow_back),
                                         s.closeSearchDesc,
                                         tint = MaterialTheme.colorScheme.onSurface,
                                     )
@@ -1133,13 +1174,23 @@ private fun LibraryScreen(
                             } else {
                                 IconButton(
                                     onClick = { showAbout = true },
-                                    modifier = Modifier.testTag("about_logo_button"),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("about_logo_button"),
                                 ) {
-                                    Image(
-                                        painter = painterResource(R.drawable.ic_launcher_foreground),
-                                        contentDescription = s.aboutMenu,
-                                        modifier = Modifier.size(34.dp),
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Image(
+                                            painter = painterResource(R.drawable.ic_launcher_foreground),
+                                            contentDescription = s.aboutMenu,
+                                            modifier = Modifier.size(32.dp),
+                                        )
+                                    }
                                 }
                             }
                         },
@@ -1147,7 +1198,7 @@ private fun LibraryScreen(
                             if (searchActive) {
                                 Surface(
                                     shape = RoundedCornerShape(22.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                     contentColor = MaterialTheme.colorScheme.onSurface,
                                     border = BorderStroke(
                                         1.dp,
@@ -1191,6 +1242,10 @@ private fun LibraryScreen(
                                                     onQueryChange(next)
                                                 },
                                                 singleLine = true,
+                                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                                keyboardActions = KeyboardActions(
+                                                    onSearch = { keyboardController?.hide() }
+                                                ),
                                                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                                                     color = MaterialTheme.colorScheme.onSurface,
                                                 ),
@@ -1207,11 +1262,11 @@ private fun LibraryScreen(
                                                     localQuery = ""
                                                     onQueryChange("")
                                                 },
-                                                modifier = Modifier.minimumInteractiveComponentSize().size(32.dp),
+                                                modifier = Modifier.minimumInteractiveComponentSize(),
                                             ) {
                                                 Icon(
                                                     painterResource(R.drawable.ic_close),
-                                                    contentDescription = s.closeSearchDesc,
+                                                    contentDescription = s.clearSearchLabel,
                                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.size(16.dp),
                                                 )
@@ -1227,6 +1282,7 @@ private fun LibraryScreen(
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     val sub = if (uiState.folderViewEnabled && uiState.openFolderName == null) {
                                         s.foldersHeader(uiState.folderItems.size)
@@ -1244,115 +1300,94 @@ private fun LibraryScreen(
                         },
                         actions = {
                             if (!searchActive) {
-                                val sz = Modifier.minimumInteractiveComponentSize().size(38.dp)
-                                val isz = Modifier.size(20.dp)
-                                Row(
-                                    Modifier.horizontalScroll(rememberScrollState()),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                val iconSz = Modifier.size(21.dp)
+                                IconButton(
+                                    onClick = { searchActive = true },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("search_button"),
                                 ) {
-                                    if (isTrashTab && !visible.isNullOrEmpty()) {
-                                        IconButton(onClick = onRestoreAll, modifier = sz) {
-                                            Icon(
-                                                painterResource(R.drawable.ic_restore),
-                                                s.undoLabel,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = isz,
-                                            )
-                                        }
-                                        IconButton(onClick = { showEmptyTrashDialog = true }, modifier = sz) {
-                                            Icon(
-                                                painterResource(R.drawable.ic_delete),
-                                                s.emptyTrashAction,
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = isz,
-                                            )
-                                        }
-                                    }
+                                    Icon(
+                                        painterResource(R.drawable.ic_search),
+                                        s.searchDesc,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = iconSz,
+                                    )
+                                }
 
+                                Box {
                                     IconButton(
-                                        onClick = { searchActive = true },
-                                        modifier = sz.testTag("search_button"),
+                                        onClick = { sortMenuOpen = true },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("sort_button"),
                                     ) {
                                         Icon(
-                                            painterResource(R.drawable.ic_search),
-                                            s.searchDesc,
+                                            painterResource(R.drawable.ic_sort),
+                                            s.sortDesc,
                                             tint = MaterialTheme.colorScheme.onSurface,
-                                            modifier = isz,
+                                            modifier = iconSz,
                                         )
                                     }
-
-                                    Box {
-                                        IconButton(
-                                            onClick = { sortMenuOpen = true },
-                                            modifier = sz.testTag("sort_button"),
-                                        ) {
-                                            Icon(
-                                                painterResource(R.drawable.ic_sort),
-                                                s.sortDesc,
-                                                tint = MaterialTheme.colorScheme.onSurface,
-                                                modifier = isz,
-                                            )
-                                        }
-                                        DropdownMenu(
-                                            expanded = sortMenuOpen,
-                                            onDismissRequest = { sortMenuOpen = false },
-                                            modifier = Modifier.heightIn(max = 460.dp),
-                                        ) {
+                                    DropdownMenu(
+                                        expanded = sortMenuOpen,
+                                        onDismissRequest = { sortMenuOpen = false },
+                                        modifier = Modifier.heightIn(max = 460.dp),
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                val dirLabel = if (uiState.sortAscending) s.sortAscShort else s.sortDescShort
+                                                Text(
+                                                    "$dirLabel · ${s.sortReverseLabel}",
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
+                                            },
+                                            onClick = {
+                                                onToggleSortDirection()
+                                                sortMenuOpen = false
+                                            },
+                                        )
+                                        HorizontalDivider()
+                                        SortMode.entries.forEach { m ->
+                                            val isActive = m == uiState.sortMode
+                                            val mark = if (isActive) {
+                                                if (uiState.sortAscending) "✓ ↑ " else "✓ ↓ "
+                                            } else "     "
                                             DropdownMenuItem(
                                                 text = {
-                                                    val dirLabel = if (uiState.sortAscending) s.sortAscShort else s.sortDescShort
                                                     Text(
-                                                        "$dirLabel · ${s.sortReverseLabel}",
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = MaterialTheme.colorScheme.primary,
+                                                        mark + m.localizedLabel(s),
+                                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
                                                     )
                                                 },
                                                 onClick = {
-                                                    onToggleSortDirection()
+                                                    onSortChange(m)
                                                     sortMenuOpen = false
                                                 },
                                             )
-                                            HorizontalDivider()
-                                            SortMode.entries.forEach { m ->
-                                                val isActive = m == uiState.sortMode
-                                                val mark = if (isActive) {
-                                                    if (uiState.sortAscending) "✓ ↑ " else "✓ ↓ "
-                                                } else "     "
-                                                DropdownMenuItem(
-                                                    text = {
-                                                        Text(
-                                                            mark + m.localizedLabel(s),
-                                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                                                        )
-                                                    },
-                                                    onClick = {
-                                                        onSortChange(m)
-                                                        sortMenuOpen = false
-                                                    },
-                                                )
-                                            }
                                         }
                                     }
+                                }
 
-                                    IconButton(
-                                        onClick = { onToggleFolderView(!uiState.folderViewEnabled) },
-                                        modifier = sz.testTag("folder_view_toggle"),
-                                    ) {
-                                        Icon(
-                                            painterResource(R.drawable.ic_folder),
-                                            contentDescription = s.folderViewToggleDesc,
-                                            tint = if (uiState.folderViewEnabled) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            },
-                                            modifier = isz,
-                                        )
-                                    }
-
-                                    IconButton(
-                                        onClick = onShuffleClick,
-                                        modifier = sz.testTag("shuffle_button"),
+                                IconButton(
+                                    onClick = onShuffleClick,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("shuffle_button"),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (uiState.playback.shuffleEnabled) {
+                                                    MaterialTheme.colorScheme.primaryContainer
+                                                } else {
+                                                    Color.Transparent
+                                                }
+                                            ),
+                                        contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(
                                             painterResource(R.drawable.ic_shuffle),
@@ -1362,62 +1397,64 @@ private fun LibraryScreen(
                                             } else {
                                                 MaterialTheme.colorScheme.onSurface
                                             },
-                                            modifier = isz,
+                                            modifier = iconSz,
                                         )
                                     }
+                                }
 
-                                    Box {
-                                        IconButton(
-                                            onClick = { toolsMenuOpen = true },
-                                            modifier = sz.testTag("tools_button"),
-                                        ) {
-                                            Icon(
-                                                painterResource(R.drawable.ic_settings),
-                                                s.toolsDesc,
-                                                tint = MaterialTheme.colorScheme.onSurface,
-                                                modifier = isz,
-                                            )
-                                        }
-                                        DropdownMenu(
-                                            expanded = toolsMenuOpen,
-                                            onDismissRequest = { toolsMenuOpen = false },
-                                        ) {
-                                            DropdownMenuItem(
-                                                text = { Text(s.displayOptionsMenu) },
-                                                onClick = {
-                                                    toolsMenuOpen = false
-                                                    onOpenDisplayOptions()
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text(s.manageTabsTitle) },
-                                                onClick = {
-                                                    toolsMenuOpen = false
-                                                    onOpenManageTabs()
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text(s.languageMenu) },
-                                                onClick = {
-                                                    toolsMenuOpen = false
-                                                    onOpenLanguagePicker()
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text(s.selfTestMenu) },
-                                                onClick = {
-                                                    onSelfTestClick()
-                                                    toolsMenuOpen = false
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text(s.aboutMenu) },
-                                                onClick = {
-                                                    showAbout = true
-                                                    toolsMenuOpen = false
-                                                },
-                                            )
-                                        }
+                                Box {
+                                    IconButton(
+                                        onClick = { toolsMenuOpen = true },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("tools_button"),
+                                    ) {
+                                        Icon(
+                                            painterResource(R.drawable.ic_settings),
+                                            s.toolsDesc,
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = iconSz,
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = toolsMenuOpen,
+                                        onDismissRequest = { toolsMenuOpen = false },
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text(s.displayOptionsMenu) },
+                                            onClick = {
+                                                toolsMenuOpen = false
+                                                onOpenDisplayOptions()
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(s.manageTabsTitle) },
+                                            onClick = {
+                                                toolsMenuOpen = false
+                                                onOpenManageTabs()
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(s.languageMenu) },
+                                            onClick = {
+                                                toolsMenuOpen = false
+                                                onOpenLanguagePicker()
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(s.selfTestMenu) },
+                                            onClick = {
+                                                onSelfTestClick()
+                                                toolsMenuOpen = false
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(s.aboutMenu) },
+                                            onClick = {
+                                                showAbout = true
+                                                toolsMenuOpen = false
+                                            },
+                                        )
                                     }
                                 }
                             }
@@ -1452,18 +1489,139 @@ private fun LibraryScreen(
                     counts = uiState.collectionCounts,
                 )
 
+                // Sub-header bar: clear Tracks/Folders toggle + Play All (or Trash Banner in Trash tab)
+                if (isTrashTab && !visible.isNullOrEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                s.trashBannerHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            TextButton(onClick = onRestoreAll) {
+                                Text(s.restoreAllLabel, fontWeight = FontWeight.SemiBold)
+                            }
+                            TextButton(onClick = { showEmptyTrashDialog = true }) {
+                                Text(
+                                    s.emptyTrashAction,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                } else if (!uiState.scanning && !isTrashTab) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Surface(
+                            onClick = { onToggleFolderView(!uiState.folderViewEnabled) },
+                            shape = RoundedCornerShape(18.dp),
+                            color = if (uiState.folderViewEnabled) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (uiState.folderViewEnabled) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                }
+                            ),
+                            modifier = Modifier.testTag("folder_view_toggle"),
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.ic_folder),
+                                    contentDescription = s.folderViewToggleDesc,
+                                    tint = if (uiState.folderViewEnabled) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = s.backToFolders,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (uiState.folderViewEnabled) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+                        }
+
+                        if (!visible.isNullOrEmpty() && !(uiState.folderViewEnabled && uiState.openFolderName == null)) {
+                            FilledTonalButton(
+                                onClick = onPlayAllVisible,
+                                shape = RoundedCornerShape(18.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier.height(34.dp),
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.ic_play_arrow),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    s.folderPlayAll,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Box(Modifier.fillMaxWidth().weight(1f)) {
                     when {
-                        uiState.scanning -> CenterText(s.scanningLibrary)
+                        uiState.scanning -> ScanningStateView(s.scanningLibrary)
                         uiState.folderViewEnabled && uiState.openFolderName == null -> {
                             val folders = uiState.folderItems
                             if (folders.isEmpty()) {
-                                val msg = if (uiState.query.isNotBlank()) {
-                                    s.noSearchResults(uiState.query)
-                                } else {
-                                    s.noMatchingTracks
-                                }
-                                CenterText(msg)
+                                EmptyStateView(
+                                    iconRes = if (uiState.query.isNotBlank()) R.drawable.ic_search else R.drawable.ic_folder,
+                                    message = if (uiState.query.isNotBlank()) {
+                                        s.noSearchResults(uiState.query)
+                                    } else {
+                                        s.noMatchingTracks
+                                    },
+                                    actionLabel = if (uiState.query.isNotBlank()) s.clearSearchLabel else null,
+                                    onAction = if (uiState.query.isNotBlank()) {
+                                        {
+                                            localQuery = ""
+                                            onQueryChange("")
+                                        }
+                                    } else null,
+                                )
                             } else {
                                 LazyColumn(
                                     state = folderListState,
@@ -1471,7 +1629,7 @@ private fun LibraryScreen(
                                     contentPadding = PaddingValues(
                                         start = 12.dp,
                                         end = 12.dp,
-                                        top = 8.dp,
+                                        top = 4.dp,
                                         bottom = 18.dp,
                                     ),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1479,7 +1637,7 @@ private fun LibraryScreen(
                                     items(folders, key = { it.name }) { folder ->
                                         GlassCard(
                                             onClick = { onOpenFolder(folder.name) },
-                                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f),
                                             modifier = Modifier.testTag("folder_row_${folder.name}"),
                                         ) {
                                             Row(
@@ -1490,7 +1648,7 @@ private fun LibraryScreen(
                                             ) {
                                                 Box(
                                                     Modifier
-                                                        .size(44.dp)
+                                                        .size(46.dp)
                                                         .clip(MaterialTheme.shapes.medium)
                                                         .background(MaterialTheme.colorScheme.primaryContainer),
                                                     contentAlignment = Alignment.Center,
@@ -1512,6 +1670,7 @@ private fun LibraryScreen(
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                     )
+                                                    Spacer(Modifier.height(2.dp))
                                                     Text(
                                                         "${s.tracksUnit(folder.trackCount)} · ${formatDuration(folder.totalDurationMs)}",
                                                         style = MaterialTheme.typography.bodySmall,
@@ -1541,6 +1700,13 @@ private fun LibraryScreen(
                                 uiState.openFolderName != null -> s.noTracksInFolder(uiState.openFolderName)
                                 else -> s.noMatchingTracks
                             }
+                            val emptyIcon = when {
+                                uiState.query.isNotBlank() -> R.drawable.ic_search
+                                isFavTab -> R.drawable.ic_favorite_border
+                                isTrashTab -> R.drawable.ic_delete
+                                uiState.openFolderName != null -> R.drawable.ic_folder
+                                else -> R.drawable.ic_playlist
+                            }
                             Column(Modifier.fillMaxSize()) {
                                 if (uiState.folderViewEnabled && uiState.openFolderName != null) {
                                     OpenFolderHeader(
@@ -1550,7 +1716,17 @@ private fun LibraryScreen(
                                         onPlayAll = onPlayAllVisible,
                                     )
                                 }
-                                CenterText(msg)
+                                EmptyStateView(
+                                    iconRes = emptyIcon,
+                                    message = msg,
+                                    actionLabel = if (uiState.query.isNotBlank()) s.clearSearchLabel else null,
+                                    onAction = if (uiState.query.isNotBlank()) {
+                                        {
+                                            localQuery = ""
+                                            onQueryChange("")
+                                        }
+                                    } else null,
+                                )
                             }
                         }
                         else -> {
@@ -1598,8 +1774,8 @@ private fun LibraryScreen(
                                         modifier = Modifier.fillMaxSize(),
                                         contentPadding = PaddingValues(
                                             start = 12.dp,
-                                            end = if (sections.isEmpty()) 12.dp else 20.dp,
-                                            top = 6.dp,
+                                            end = if (sections.isEmpty()) 12.dp else 30.dp,
+                                            top = 4.dp,
                                             bottom = 18.dp,
                                         ),
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1632,6 +1808,9 @@ private fun LibraryScreen(
                                                 ) {
                                                     { onRemoveFromCollection(uiState.selectedCollectionId, setOf(t.id)) }
                                                 } else null,
+                                                onAddToPlaylistClick = if (!isTrashTab) {
+                                                    { onAddTrackToPlaylist(t) }
+                                                } else null,
                                                 onClick = {
                                                     if (selectionMode) {
                                                         val next = if (t.id in selectedIds) selectedIds - t.id else selectedIds + t.id
@@ -1654,6 +1833,7 @@ private fun LibraryScreen(
                                                 isActive = isActive,
                                                 isPlaying = isActive && uiState.playback.isPlaying,
                                                 isSelected = t.id in selectedIds,
+                                                selectionMode = selectionMode,
                                                 track = t,
                                                 showAlbumArt = disp.showAlbumArt,
                                                 savedPositionMs = uiState.savedPositions[t.id] ?: 0L,
@@ -1668,23 +1848,30 @@ private fun LibraryScreen(
                                         modifier = Modifier.align(Alignment.CenterEnd),
                                     )
 
-                                    bubbleLetter?.let { letter ->
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.Center)
-                                                .size(72.dp)
-                                                .background(
-                                                    MaterialTheme.colorScheme.primaryContainer,
-                                                    CircleShape,
-                                                ),
-                                            contentAlignment = Alignment.Center,
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = bubbleLetter != null,
+                                        enter = fadeIn() + scaleIn(initialScale = 0.8f),
+                                        exit = fadeOut() + scaleOut(targetScale = 0.8f),
+                                        modifier = Modifier.align(Alignment.Center),
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            shadowElevation = 10.dp,
+                                            border = BorderStroke(
+                                                1.5.dp,
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                                            ),
+                                            modifier = Modifier.size(74.dp),
                                         ) {
-                                            Text(
-                                                letter,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                fontSize = 32.sp,
-                                                fontWeight = FontWeight.Bold,
-                                            )
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    bubbleLetter.orEmpty(),
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    fontSize = 32.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1760,7 +1947,7 @@ private fun OpenFolderHeader(
 ) {
     val s = LocalStrings.current
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -1769,10 +1956,19 @@ private fun OpenFolderHeader(
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onBack, modifier = Modifier.testTag("folder_back_button")) {
-                Text("← ${s.backToFolders}")
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("folder_back_button"),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_arrow_back),
+                    contentDescription = s.backToFolders,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
             }
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(4.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     folderName,
@@ -1797,13 +1993,61 @@ private fun OpenFolderHeader(
 }
 
 @Composable
-private fun CenterText(text: String) {
+private fun ScanningStateView(label: String) {
     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Text(
-            text,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator(strokeWidth = 3.dp)
+            Spacer(Modifier.height(16.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyStateView(
+    iconRes: Int,
+    message: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.widthIn(max = 320.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(iconRes),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                    modifier = Modifier.size(32.dp),
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                message,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            if (actionLabel != null && onAction != null) {
+                Spacer(Modifier.height(16.dp))
+                FilledTonalButton(onClick = onAction) {
+                    Text(actionLabel)
+                }
+            }
+        }
     }
 }
 
@@ -1832,9 +2076,9 @@ private fun AlphabetIndex(
     if (sections.isEmpty()) return
     val currentSelected by rememberUpdatedState(onLetterSelected)
     val currentChange by rememberUpdatedState(onLetterChange)
-    Box(
+    BoxWithConstraints(
         modifier = modifier
-            .width(20.dp)
+            .width(26.dp)
             .fillMaxHeight()
             .pointerInput(sections) {
                 val itemHeightPx = size.height.toFloat() / sections.size.coerceAtLeast(1)
@@ -1865,17 +2109,31 @@ private fun AlphabetIndex(
             },
         contentAlignment = Alignment.Center,
     ) {
+        val maxVisible = ((maxHeight.value - 8f) / 14f).toInt().coerceAtLeast(1)
+        val displayed = remember(sections, maxVisible) {
+            if (sections.size <= maxVisible) {
+                sections
+            } else {
+                val step = sections.size.toFloat() / maxVisible.toFloat()
+                List(maxVisible) { i ->
+                    sections[(i * step).toInt().coerceIn(0, sections.lastIndex)]
+                }
+            }
+        }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.SpaceEvenly,
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(vertical = 6.dp),
         ) {
-            sections.forEach { (letter, _) ->
+            displayed.forEach { (letter, _) ->
                 Text(
                     text = letter,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 9.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(vertical = 1.dp),
+                    lineHeight = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
         }
