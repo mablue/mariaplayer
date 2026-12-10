@@ -85,6 +85,7 @@ fun NowPlayingScreen(
     onAddBookmark: (Long, Long, String) -> Unit = { _, _, _ -> },
     onRemoveBookmark: (Long, Long) -> Unit = { _, _ -> },
     onAddToPlaylist: ((Track) -> Unit)? = null,
+    onShareRequest: ((Track) -> Unit)? = null,
 ) {
     val onBg = MaterialTheme.colorScheme.onBackground
     val onMuted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -206,16 +207,16 @@ fun NowPlayingScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (currentTrack != null && onAddToPlaylist != null) {
+                    if (currentTrack != null && onShareRequest != null) {
                         IconButton(
-                            onClick = { onAddToPlaylist(currentTrack) },
+                            onClick = { onShareRequest(currentTrack) },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .testTag("now_playing_playlist"),
+                                .testTag("now_playing_share"),
                         ) {
                             Icon(
-                                painterResource(R.drawable.ic_playlist),
-                                contentDescription = s.addToPlaylistTitle,
+                                painterResource(R.drawable.ic_share),
+                                contentDescription = s.shareDesc,
                                 tint = onBg.copy(alpha = 0.85f),
                             )
                         }
@@ -232,7 +233,7 @@ fun NowPlayingScreen(
                                     if (isFav) R.drawable.ic_favorite_filled
                                     else R.drawable.ic_favorite_border
                                 ),
-                                contentDescription = "Favorite",
+                                contentDescription = s.moveToPlaylistTitle,
                                 tint = if (isFav) MaterialTheme.colorScheme.primary
                                 else onBg.copy(alpha = 0.85f),
                             )

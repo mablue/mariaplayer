@@ -136,6 +136,7 @@ fun LyricsDisplayScreen(
     onAddBookmark: (Long, Long, String) -> Unit = { _, _, _ -> },
     onRemoveBookmark: (Long, Long) -> Unit = { _, _ -> },
     onAddToPlaylist: ((Track) -> Unit)? = null,
+    onShareRequest: ((Track) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -593,6 +594,7 @@ fun LyricsDisplayScreen(
                     durationMs = durationMs,
                     playing = playing,
                     onAddToPlaylist = onAddToPlaylist,
+                    onShareRequest = onShareRequest,
                     onOpenBookmarks = { bookmarkDialogOpen = true },
                 )
             }
@@ -1355,6 +1357,7 @@ private fun LyricsControlsBar(
     durationMs: Long,
     playing: Boolean,
     onAddToPlaylist: ((Track) -> Unit)?,
+    onShareRequest: ((Track) -> Unit)?,
     onOpenBookmarks: () -> Unit,
 ) {
     val s = LocalStrings.current
@@ -1386,13 +1389,13 @@ private fun LyricsControlsBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 LyricsQuickAction(
-                    iconRes = R.drawable.ic_playlist,
-                    contentDescription = s.addToPlaylistTitle,
+                    iconRes = R.drawable.ic_share,
+                    contentDescription = s.shareDesc,
                     badge = null,
                     active = false,
-                    enabled = currentTrack != null && onAddToPlaylist != null,
-                    onClick = { if (currentTrack != null) onAddToPlaylist?.invoke(currentTrack) },
-                    modifier = Modifier.weight(1f).testTag("lyrics_playlist_btn"),
+                    enabled = currentTrack != null && onShareRequest != null,
+                    onClick = { if (currentTrack != null) onShareRequest?.invoke(currentTrack) },
+                    modifier = Modifier.weight(1f).testTag("lyrics_share_btn"),
                 )
                 LyricsQuickAction(
                     iconRes = R.drawable.ic_shuffle,

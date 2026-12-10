@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.session.MediaController
 import ir.mariaplayer.R
 import ir.mariaplayer.art.AlbumArtCache
+import ir.mariaplayer.i18n.LocalStrings
 import java.util.Locale
 
 @Composable
@@ -70,11 +71,16 @@ fun NowPlayingBar(
     onLyricsClick: () -> Unit = {},
     onExpand: (() -> Unit)? = null,
     activeArt: Bitmap? = null,
+    isFavorite: Boolean = false,
+    onFavoriteClick: (() -> Unit)? = null,
+    onShareClick: (() -> Unit)? = null,
+    onDeleteClick: (() -> Unit)? = null,
 ) {
     if (controller == null) return
     val repository = LocalPlaybackRepository.current ?: return
     val state by repository.state.collectAsState()
     if (state.title.isEmpty()) return
+    val strings = LocalStrings.current
 
     val fallbackArt by produceState<Bitmap?>(
         initialValue = null,
@@ -100,7 +106,7 @@ fun NowPlayingBar(
         Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -317,14 +323,15 @@ fun NowPlayingBar(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(start = 10.dp, end = 10.dp, bottom = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(start = 4.dp, end = 4.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(
                             onClick = { repository.skipPrevious() },
                             enabled = state.hasPrev,
                             modifier = Modifier
+                                .weight(1f)
                                 .minimumInteractiveComponentSize()
                                 .testTag("mini_prev"),
                         ) {
@@ -334,30 +341,43 @@ fun NowPlayingBar(
                                 tint = MaterialTheme.colorScheme.onSurface.copy(
                                     alpha = if (state.hasPrev) 0.92f else 0.32f
                                 ),
-                                modifier = Modifier.size(23.dp),
+                                modifier = Modifier.size(22.dp),
                             )
                         }
 
-                        SeekStepButton(
-                            seconds = -15,
-                            compact = true,
-                            onClick = { repository.seekRelative(-15_000L) },
-                            contentDescription = "Rewind 15 seconds",
-                            modifier = Modifier.testTag("mini_rew15"),
-                        )
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            SeekStepButton(
+                                seconds = -15,
+                                compact = false,
+                                sizeDp = 38.dp,
+                                onClick = { repository.seekRelative(-15_000L) },
+                                contentDescription = "Rewind 15 seconds",
+                                modifier = Modifier.testTag("mini_rew15"),
+                            )
+                        }
 
-                        SeekStepButton(
-                            seconds = 30,
-                            compact = true,
-                            onClick = { repository.seekRelative(30_000L) },
-                            contentDescription = "Forward 30 seconds",
-                            modifier = Modifier.testTag("mini_fwd30"),
-                        )
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            SeekStepButton(
+                                seconds = 30,
+                                compact = false,
+                                sizeDp = 38.dp,
+                                onClick = { repository.seekRelative(30_000L) },
+                                contentDescription = "Forward 30 seconds",
+                                modifier = Modifier.testTag("mini_fwd30"),
+                            )
+                        }
 
                         IconButton(
                             onClick = { repository.skipNext() },
                             enabled = state.hasNext,
                             modifier = Modifier
+                                .weight(1f)
                                 .minimumInteractiveComponentSize()
                                 .testTag("mini_next"),
                         ) {
@@ -367,7 +387,66 @@ fun NowPlayingBar(
                                 tint = MaterialTheme.colorScheme.onSurface.copy(
                                     alpha = if (state.hasNext) 0.92f else 0.32f
                                 ),
-                                modifier = Modifier.size(23.dp),
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+
+                        Box(
+                            Modifier
+                                .width(1.dp)
+                                .height(20.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                        )
+
+                        IconButton(
+                            onClick = { onFavoriteClick?.invoke() },
+                            enabled = onFavoriteClick != null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("mini_favorite"),
+                        ) {
+                            Icon(
+                                painter = painterResource(
+                                    if (isFavorite) R.drawable.ic_favorite_filled
+                                    else R.drawable.ic_favorite_border
+                                ),
+                                contentDescription = strings.moveToPlaylistTitle,
+                                tint = if (isFavorite) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { onShareClick?.invoke() },
+                            enabled = onShareClick != null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("mini_share"),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_share),
+                                contentDescription = strings.shareDesc,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { onDeleteClick?.invoke() },
+                            enabled = onDeleteClick != null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("mini_trash"),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_delete),
+                                contentDescription = strings.trashButton,
+                                tint = MaterialTheme.colorScheme.error.copy(alpha = 0.88f),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }

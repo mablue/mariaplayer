@@ -211,6 +211,11 @@ data class AppStrings(
     val lyricsInactiveSizeLabel: (Int) -> String = { sz -> "Other lines: ${sz}sp" },
     val lyricsActiveSizeLabel: (Int) -> String = { sz -> "Active line: ${sz}sp" },
     val lyricsPreviewLabel: String = "Live preview",
+    val moveToPlaylistTitle: String = "Move to playlist",
+    val moveTracksToPlaylistTitle: (Int) -> String = { n -> "Move $n tracks to playlist" },
+    val movedToPlaylistToast: (String) -> String = { c -> "Moved to $c" },
+    val movedCountToPlaylistToast: (Int, String) -> String = { n, c -> "Moved $n to $c" },
+    val shareDesc: String = "Share",
 )
 
 val EnglishStrings = AppStrings(
@@ -583,6 +588,11 @@ val PersianStrings = AppStrings(
     lyricsInactiveSizeLabel = { sz -> "اندازه خطوط عادی: ${sz}sp" },
     lyricsActiveSizeLabel = { sz -> "اندازه خط فعال: ${sz}sp" },
     lyricsPreviewLabel = "پیش‌نمایش زنده",
+    moveToPlaylistTitle = "انتقال به پلی‌لیست",
+    moveTracksToPlaylistTitle = { n -> "انتقال $n آهنگ به پلی‌لیست" },
+    movedToPlaylistToast = { c -> "به «$c» منتقل شد" },
+    movedCountToPlaylistToast = { n, c -> "$n آهنگ به «$c» منتقل شد" },
+    shareDesc = "اشتراک‌گذاری",
 )
 
 val TurkishStrings = EnglishStrings.copy(
@@ -671,6 +681,11 @@ val TurkishStrings = EnglishStrings.copy(
     lyricsInactiveSizeLabel = { sz -> "Diğer satırlar: ${sz}sp" },
     lyricsActiveSizeLabel = { sz -> "Aktif satır: ${sz}sp" },
     lyricsPreviewLabel = "Canlı önizleme",
+    moveToPlaylistTitle = "Çalma listesine taşı",
+    moveTracksToPlaylistTitle = { n -> "$n parçayı listeye taşı" },
+    movedToPlaylistToast = { c -> "$c listesine taşındı" },
+    movedCountToPlaylistToast = { n, c -> "$n parça $c listesine taşındı" },
+    shareDesc = "Paylaş",
 )
 
 val ArabicStrings = EnglishStrings.copy(
@@ -749,6 +764,11 @@ val ArabicStrings = EnglishStrings.copy(
     lyricsInactiveSizeLabel = { sz -> "الأسطر الأخرى: ${sz}sp" },
     lyricsActiveSizeLabel = { sz -> "السطر النشط: ${sz}sp" },
     lyricsPreviewLabel = "معاينة مباشرة",
+    moveToPlaylistTitle = "نقل إلى قائمة تشغيل",
+    moveTracksToPlaylistTitle = { n -> "نقل $n مقاطع إلى قائمة تشغيل" },
+    movedToPlaylistToast = { c -> "تم النقل إلى $c" },
+    movedCountToPlaylistToast = { n, c -> "تم نقل $n إلى $c" },
+    shareDesc = "مشاركة",
 )
 
 fun stringsFor(lang: AppLanguage): AppStrings = when (AppLanguage.resolve(lang)) {

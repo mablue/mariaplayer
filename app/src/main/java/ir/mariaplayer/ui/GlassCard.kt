@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,8 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,10 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -116,12 +112,9 @@ fun GlassTrackRow(
     restoreMode: Boolean = false,
     onRestoreClick: (() -> Unit)? = null,
     deleteIsPermanent: Boolean = false,
-    onRemoveFromTabClick: (() -> Unit)? = null,
-    onAddToPlaylistClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val strings = LocalStrings.current
-    var menuExpanded by remember { mutableStateOf(false) }
 
     val art by produceState<Bitmap?>(
         initialValue = if (showAlbumArt) track?.let { AlbumArtCache.peek(it.id) } else null,
@@ -165,7 +158,7 @@ fun GlassTrackRow(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                    .padding(start = 10.dp, end = 2.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
@@ -241,7 +234,7 @@ fun GlassTrackRow(
                     }
                 }
 
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(10.dp))
 
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -287,127 +280,71 @@ fun GlassTrackRow(
                 }
 
                 if (restoreMode) {
-                    if (onRestoreClick != null) {
-                        IconButton(
-                            onClick = onRestoreClick,
-                            modifier = Modifier.minimumInteractiveComponentSize(),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_restore),
-                                contentDescription = strings.undoLabel,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(21.dp),
-                            )
-                        }
-                    }
-                    if (onDeleteClick != null) {
-                        IconButton(
-                            onClick = onDeleteClick,
-                            modifier = Modifier.minimumInteractiveComponentSize(),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_delete),
-                                contentDescription = if (deleteIsPermanent) strings.emptyTrashAction else strings.deleteLabel,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(21.dp),
-                            )
-                        }
-                    }
-                } else {
-                    IconButton(
-                        onClick = onFavClick,
-                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            painter = painterResource(
-                                if (isFavorite) R.drawable.ic_favorite_filled
-                                else R.drawable.ic_favorite_border
-                            ),
-                            contentDescription =
-                                if (isFavorite) "Remove from favorites" else "Add to favorites",
-                            tint = if (isFavorite) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-
-                    val hasMenuActions = onAddToPlaylistClick != null ||
-                        onRemoveFromTabClick != null ||
-                        onDeleteClick != null
-                    if (hasMenuActions) {
-                        Box {
+                        if (onRestoreClick != null) {
                             IconButton(
-                                onClick = { menuExpanded = true },
+                                onClick = onRestoreClick,
                                 modifier = Modifier.minimumInteractiveComponentSize(),
                             ) {
                                 Icon(
-                                    painter = painterResource(R.drawable.ic_more_vert),
-                                    contentDescription = strings.moreOptionsDesc,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
+                                    painter = painterResource(R.drawable.ic_restore),
+                                    contentDescription = strings.undoLabel,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(21.dp),
                                 )
                             }
-                            DropdownMenu(
-                                expanded = menuExpanded,
-                                onDismissRequest = { menuExpanded = false },
+                        }
+                        if (onDeleteClick != null) {
+                            IconButton(
+                                onClick = onDeleteClick,
+                                modifier = Modifier.minimumInteractiveComponentSize(),
                             ) {
-                                if (onAddToPlaylistClick != null) {
-                                    DropdownMenuItem(
-                                        text = { Text(strings.addToPlaylistTitle) },
-                                        leadingIcon = {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_playlist),
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        },
-                                        onClick = {
-                                            menuExpanded = false
-                                            onAddToPlaylistClick()
-                                        },
-                                    )
-                                }
-                                if (onRemoveFromTabClick != null) {
-                                    DropdownMenuItem(
-                                        text = { Text(strings.removeFromListAction) },
-                                        leadingIcon = {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_close),
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        },
-                                        onClick = {
-                                            menuExpanded = false
-                                            onRemoveFromTabClick()
-                                        },
-                                    )
-                                }
-                                if (onDeleteClick != null) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                strings.trashButton,
-                                                color = MaterialTheme.colorScheme.error,
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_delete),
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        },
-                                        onClick = {
-                                            menuExpanded = false
-                                            onDeleteClick()
-                                        },
-                                    )
-                                }
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_delete),
+                                    contentDescription = if (deleteIsPermanent) strings.emptyTrashAction else strings.deleteLabel,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = onFavClick,
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                        ) {
+                            Icon(
+                                painter = painterResource(
+                                    if (isFavorite) R.drawable.ic_favorite_filled
+                                    else R.drawable.ic_favorite_border
+                                ),
+                                contentDescription = strings.moveToPlaylistTitle,
+                                tint = if (isFavorite) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        if (onDeleteClick != null) {
+                            IconButton(
+                                onClick = onDeleteClick,
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_delete),
+                                    contentDescription = strings.trashButton,
+                                    tint = MaterialTheme.colorScheme.error.copy(alpha = 0.88f),
+                                    modifier = Modifier.size(20.dp),
+                                )
                             }
                         }
                     }

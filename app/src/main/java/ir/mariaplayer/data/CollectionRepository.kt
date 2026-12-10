@@ -386,6 +386,58 @@ object CollectionRepository {
         }
     }
 
+    /**
+     * Atomically adds trackIds to targetId and (if sourceId is a non-All, non-Trash collection
+     * different from targetId) removes/excludes them from sourceId.
+     */
+    suspend fun moveTracks(
+        context: Context,
+        sourceId: String?,
+        targetId: String,
+        trackIds: Set<Long>,
+    ) {
+        if (targetId == ALL_ID || targetId == TRASH_ID || trackIds.isEmpty()) return
+        val effectiveSource = sourceId?.takeIf {
+            it != ALL_ID && it != TRASH_ID && it != targetId
+        }
+        val now = System.currentTimeMillis()
+        context.collectionStore.edit { p ->
+            p[KEY] = encode(decode(p[KEY].orEmpty()).map { c ->
+                when (c.id) {
+                    targetId -> when (val r = c.rule) {
+                        is CollectionRule.Manual -> {
+                            val missing = trackIds.filterNot { it in r.trackIds }
+                            c.copy(
+                                rule = CollectionRule.Manual(r.trackIds + missing),
+                                excludedTrackIds = c.excludedTrackIds - trackIds,
+                                updatedAt = now,
+                            )
+                        }
+                        else -> c.copy(
+                            pinnedTrackIds = c.pinnedTrackIds + trackIds,
+                            excludedTrackIds = c.excludedTrackIds - trackIds,
+                            updatedAt = now,
+                        )
+                    }
+                    effectiveSource -> when (val r = c.rule) {
+                        is CollectionRule.Manual -> c.copy(
+                            rule = CollectionRule.Manual(r.trackIds.filterNot { it in trackIds }),
+                            pinnedTrackIds = c.pinnedTrackIds - trackIds,
+                            excludedTrackIds = c.excludedTrackIds - trackIds,
+                            updatedAt = now,
+                        )
+                        else -> c.copy(
+                            pinnedTrackIds = c.pinnedTrackIds - trackIds,
+                            excludedTrackIds = c.excludedTrackIds + trackIds,
+                            updatedAt = now,
+                        )
+                    }
+                    else -> c
+                }
+            })
+        }
+    }
+
     suspend fun clearOverrides(context: Context, id: String) {
         context.collectionStore.edit { p ->
             p[KEY] = encode(decode(p[KEY].orEmpty()).map { c ->

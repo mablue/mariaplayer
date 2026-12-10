@@ -50,6 +50,7 @@ fun AddToPlaylistSheet(
     workScope: CoroutineScope? = null,
     allTracks: List<Track>? = null,
     trashedIds: Set<Long> = emptySet(),
+    sourceCollectionId: String? = null,
     onDismiss: () -> Unit,
 ) {
     if (tracks.isEmpty()) { onDismiss(); return }
@@ -59,11 +60,16 @@ fun AddToPlaylistSheet(
     val scope = workScope ?: localScope
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    val effectiveSourceId = sourceCollectionId?.takeIf {
+        it != CollectionRepository.ALL_ID && it != CollectionRepository.TRASH_ID
+    }
     val collections by produceState<List<Collection>>(initialValue = emptyList()) {
         CollectionRepository.observe(context).collectLatest { value = it }
     }
     val targets = collections.filter {
-        it.id != CollectionRepository.ALL_ID && it.id != CollectionRepository.TRASH_ID
+        it.id != CollectionRepository.ALL_ID &&
+            it.id != CollectionRepository.TRASH_ID &&
+            it.id != effectiveSourceId
     }
     val pool = allTracks ?: tracks
     val excludedIds = remember(pool, collections, trashedIds) {
@@ -76,8 +82,12 @@ fun AddToPlaylistSheet(
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(Modifier.fillMaxWidth()) {
             Text(
-                if (tracks.size == 1) strings.addToPlaylistTitle
-                else strings.addTracksToPlaylistTitle(tracks.size),
+                when {
+                    effectiveSourceId != null -> if (tracks.size == 1) strings.moveToPlaylistTitle
+                    else strings.moveTracksToPlaylistTitle(tracks.size)
+                    tracks.size == 1 -> strings.addToPlaylistTitle
+                    else -> strings.addTracksToPlaylistTitle(tracks.size)
+                },
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             )
@@ -103,50 +113,34 @@ fun AddToPlaylistSheet(
                             pool, c, trashedIds, emptySet(), ownExcl
                         ).mapTo(HashSet()) { it.id }
                     }
-                    val inCount = tracks.count { it.id in memberIds }
-                    val allIn = inCount == tracks.size
                     val dispName = c.displayLabel(strings)
 
                     ListItem(
                         headlineContent = {
                             Text(
                                 dispName,
-                                fontWeight = if (allIn) FontWeight.Bold else FontWeight.Normal,
-                                color = if (allIn) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                         },
                         supportingContent = {
-                            val sub = if (allIn) {
-                                strings.inPlaylistTapRemove
-                            } else {
-                                when (val r = c.rule) {
-                                    is CollectionRule.Manual -> strings.tracksUnit(r.trackIds.size)
-                                    else -> strings.smartPlaylistTag
-                                }
+                            val sub = when (val r = c.rule) {
+                                is CollectionRule.Manual -> strings.tracksUnit(r.trackIds.size)
+                                else -> strings.smartPlaylistTag
                             }
                             Text(sub)
                         },
-                        trailingContent = if (allIn) {
-                            {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_close),
-                                    contentDescription = strings.removeFromListAction,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        } else null,
                         modifier = Modifier.clickable {
                             scope.launch {
-                                if (allIn) {
-                                    val ids = tracks.mapTo(HashSet()) { it.id }
-                                    CollectionRepository.removeTracks(context, c.id, ids)
-                                    Toast.makeText(
-                                        context,
-                                        strings.removedFromListToast(ids.size, dispName),
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
+                                val ids = tracks.mapTo(HashSet()) { it.id }
+                                if (effectiveSourceId != null) {
+                                    CollectionRepository.moveTracks(context, effectiveSourceId, c.id, ids)
+                                    val msg = if (tracks.size == 1) {
+                                        strings.movedToPlaylistToast(dispName)
+                                    } else {
+                                        strings.movedCountToPlaylistToast(tracks.size, dispName)
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 } else {
                                     var added = 0
                                     var dup = 0
@@ -215,7 +209,12 @@ fun AddToPlaylistSheet(
                             val id = CollectionRepository.create(
                                 context, name, CollectionRule.Manual(emptyList())
                             )
-                            for (t in tracks) CollectionRepository.addTrack(context, id, t.id)
+                            val ids = tracks.mapTo(HashSet()) { it.id }
+                            if (effectiveSourceId != null) {
+                                CollectionRepository.moveTracks(context, effectiveSourceId, id, ids)
+                            } else {
+                                for (t in tracks) CollectionRepository.addTrack(context, id, t.id)
+                            }
                             Toast.makeText(
                                 context,
                                 if (tracks.size == 1) strings.createdPlaylistSingle(name)

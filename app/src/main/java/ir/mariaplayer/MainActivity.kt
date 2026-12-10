@@ -254,11 +254,54 @@ private fun AppRoot(
     var initialPlaybackSeedHandled by remember { mutableStateOf(false) }
     var showSelfTest by rememberSaveable { mutableStateOf(false) }
     var pendingTrackForPlaylist by remember { mutableStateOf<Track?>(null) }
+    var pendingPlaylistSourceId by remember { mutableStateOf<String?>(null) }
     var showNewCollectionDialog by remember { mutableStateOf(false) }
     var collectionToEdit by remember { mutableStateOf<Collection?>(null) }
     var showManageTabsDialog by remember { mutableStateOf(false) }
     var showDisplayOptionsDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
+
+    fun openPlaylistPicker(track: Track, fromPlayer: Boolean) {
+        val selId = uiState.selectedCollectionId
+        val source = if (fromPlayer) {
+            val inCurrentTab = selId != CollectionRepository.ALL_ID &&
+                selId != CollectionRepository.TRASH_ID &&
+                uiState.tracks?.let { all ->
+                    val coll = uiState.collections.firstOrNull { it.id == selId }
+                    coll != null && CollectionRepository.resolveTracks(
+                        allTracks = all,
+                        collection = coll,
+                        trashedIds = uiState.trashedIds,
+                        blacklistedIds = uiState.blacklistedIds,
+                    ).any { it.id == track.id }
+                } == true
+            if (inCurrentTab) selId else CollectionRepository.ALL_ID
+        } else {
+            selId
+        }
+        pendingPlaylistSourceId = source
+        pendingTrackForPlaylist = track
+    }
+
+    fun shareAudioTracks(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val intent = if (tracks.size == 1) {
+            Intent(Intent.ACTION_SEND).apply {
+                type = "audio/*"
+                putExtra(Intent.EXTRA_STREAM, Uri.parse(tracks[0].contentUri))
+                putExtra(Intent.EXTRA_SUBJECT, tracks[0].title)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else {
+            val uris = ArrayList(tracks.map { Uri.parse(it.contentUri) })
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "audio/*"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        context.startActivity(Intent.createChooser(intent, s.shareTracksTitle(tracks.size)))
+    }
 
     val currentTrackScrollKey = remember(
         uiState.selectedCollectionId,
@@ -575,17 +618,24 @@ private fun AppRoot(
                     },
                     allTracks = uiState.tracks,
                     favorites = uiState.favorites,
-                    onToggleFavorite = { viewModel.toggleFavorite(it) },
+                    onToggleFavorite = { tid ->
+                        uiState.tracks?.firstOrNull { it.id == tid }?.let {
+                            openPlaylistPicker(it, fromPlayer = true)
+                        }
+                    },
                     onDeleteRequest = { t ->
-                        viewModel.trashTrack(t.id)
+                        val hasRemaining = viewModel.trashTrack(t.id)
                         Toast.makeText(context, s.movedToTrashToast(t.title), Toast.LENGTH_SHORT).show()
-                        viewModel.setActiveScreen(SavedNavState.SCREEN_LIBRARY, false)
+                        if (!hasRemaining) {
+                            viewModel.setActiveScreen(SavedNavState.SCREEN_LIBRARY, false)
+                        }
                     },
                     activeArt = uiState.activeArt,
                     bookmarks = activeId?.let { uiState.bookmarks[it] }.orEmpty(),
                     onAddBookmark = { tid, pos, lbl -> viewModel.addBookmark(tid, pos, lbl) },
                     onRemoveBookmark = { tid, bid -> viewModel.removeBookmark(tid, bid) },
-                    onAddToPlaylist = { t -> pendingTrackForPlaylist = t },
+                    onAddToPlaylist = { t -> openPlaylistPicker(t, fromPlayer = true) },
+                    onShareRequest = { t -> shareAudioTracks(listOf(t)) },
                 )
             }
             uiState.activeScreen == SavedNavState.SCREEN_LYRICS -> {
@@ -601,20 +651,23 @@ private fun AppRoot(
                     },
                     allTracks = uiState.tracks,
                     favorites = uiState.favorites,
-                    onToggleFavorite = { viewModel.toggleFavorite(it) },
+                    onToggleFavorite = { tid ->
+                        uiState.tracks?.firstOrNull { it.id == tid }?.let {
+                            openPlaylistPicker(it, fromPlayer = true)
+                        }
+                    },
                     onDeleteRequest = { t ->
-                        viewModel.trashTrack(t.id)
+                        val hasRemaining = viewModel.trashTrack(t.id)
                         Toast.makeText(context, s.movedToTrashToast(t.title), Toast.LENGTH_SHORT).show()
-                        if (controller?.hasNextMediaItem() == true) {
-                            controller.seekToNextMediaItem()
-                        } else {
+                        if (!hasRemaining) {
                             viewModel.setActiveScreen(SavedNavState.SCREEN_LIBRARY, false)
                         }
                     },
                     bookmarks = activeId?.let { uiState.bookmarks[it] }.orEmpty(),
                     onAddBookmark = { tid, pos, lbl -> viewModel.addBookmark(tid, pos, lbl) },
                     onRemoveBookmark = { tid, bid -> viewModel.removeBookmark(tid, bid) },
-                    onAddToPlaylist = { t -> pendingTrackForPlaylist = t },
+                    onAddToPlaylist = { t -> openPlaylistPicker(t, fromPlayer = true) },
+                    onShareRequest = { t -> shareAudioTracks(listOf(t)) },
                 )
             }
             else -> LibraryScreen(
@@ -685,16 +738,6 @@ private fun AppRoot(
                 },
                 onAddCollection = { showNewCollectionDialog = true },
                 onEditCollection = { collectionToEdit = it },
-                onRemoveFromCollection = { collId, ids ->
-                    val tabName = uiState.collections.firstOrNull { it.id == collId }
-                        ?.displayLabel(s).orEmpty()
-                    viewModel.removeTracksFromCollection(collId, ids)
-                    Toast.makeText(
-                        context,
-                        s.removedFromListToast(ids.size, tabName),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                },
                 onDeleteRequest = { t ->
                     viewModel.trashTrack(t.id)
                     scope.launch {
@@ -748,7 +791,9 @@ private fun AppRoot(
                     viewModel.trashTracks(ids)
                     Toast.makeText(context, s.movedBulkToTrashToast(ids.size), Toast.LENGTH_SHORT).show()
                 },
-                onAddTrackToPlaylist = { t -> pendingTrackForPlaylist = t },
+                onAddTrackToPlaylist = { t -> openPlaylistPicker(t, fromPlayer = false) },
+                onActiveTrackFavoriteClick = { t -> openPlaylistPicker(t, fromPlayer = true) },
+                onShareTracks = { tracks -> shareAudioTracks(tracks) },
             )
         }
 
@@ -758,7 +803,11 @@ private fun AppRoot(
                 workScope = scope,
                 allTracks = uiState.tracks,
                 trashedIds = uiState.trashedIds,
-            ) { pendingTrackForPlaylist = null }
+                sourceCollectionId = pendingPlaylistSourceId,
+            ) {
+                pendingTrackForPlaylist = null
+                pendingPlaylistSourceId = null
+            }
         }
     }
 }
@@ -899,7 +948,6 @@ private fun LibraryScreen(
     onSelectCollection: (Collection) -> Unit,
     onAddCollection: () -> Unit,
     onEditCollection: (Collection) -> Unit,
-    onRemoveFromCollection: (String, Set<Long>) -> Unit,
     onDeleteRequest: (Track) -> Unit,
     onPermanentDeleteRequest: (Track) -> Unit,
     onRestoreRequest: (Track) -> Unit,
@@ -907,6 +955,8 @@ private fun LibraryScreen(
     onEmptyTrash: () -> Unit,
     onBulkTrash: (List<Long>) -> Unit,
     onAddTrackToPlaylist: (Track) -> Unit,
+    onActiveTrackFavoriteClick: (Track) -> Unit,
+    onShareTracks: (List<Track>) -> Unit,
 ) {
     val s = LocalStrings.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -921,12 +971,9 @@ private fun LibraryScreen(
     var localQuery by rememberSaveable { mutableStateOf(uiState.query) }
     var showAbout by remember { mutableStateOf(false) }
 
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val visible = uiState.visibleTracks
     val isTrashTab = uiState.selectedCollectionId == CollectionRepository.TRASH_ID
-    val canRemoveFromTab = uiState.selectedCollectionId != CollectionRepository.ALL_ID &&
-        uiState.selectedCollectionId != CollectionRepository.TRASH_ID
 
     val trashedCount = remember(uiState.tracks, uiState.trashedIds) {
         uiState.tracks?.count { it.id in uiState.trashedIds } ?: uiState.trashedIds.size
@@ -977,6 +1024,7 @@ private fun LibraryScreen(
                 workScope = scope,
                 allTracks = uiState.tracks,
                 trashedIds = uiState.trashedIds,
+                sourceCollectionId = uiState.selectedCollectionId,
             ) {
                 showBulkAddDialog = false
                 selectionMode = false
@@ -1077,25 +1125,6 @@ private fun LibraryScreen(
                                     )
                                 }
                             }
-                            if (canRemoveFromTab && selectedIds.isNotEmpty()) {
-                                TextButton(
-                                    onClick = {
-                                        onRemoveFromCollection(uiState.selectedCollectionId, selectedIds)
-                                        selectionMode = false
-                                        selectedIds = emptySet()
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp),
-                                    modifier = Modifier.testTag("selection_remove_from_tab"),
-                                ) {
-                                    Text(
-                                        s.removeFromListAction,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
                             IconButton(
                                 onClick = { showBulkDeleteDialog = true },
                                 modifier = Modifier.minimumInteractiveComponentSize(),
@@ -1113,7 +1142,7 @@ private fun LibraryScreen(
                             ) {
                                 Icon(
                                     painterResource(R.drawable.ic_playlist),
-                                    s.addToPlaylistTitle,
+                                    s.moveToPlaylistTitle,
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(20.dp),
                                 )
@@ -1122,13 +1151,7 @@ private fun LibraryScreen(
                                 onClick = {
                                     val selected = visible?.filter { it.id in selectedIds } ?: emptyList()
                                     if (selected.isNotEmpty()) {
-                                        val uris = ArrayList(selected.map { Uri.parse(it.contentUri) })
-                                        val share = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                                            type = "audio/*"
-                                            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                        context.startActivity(Intent.createChooser(share, s.shareTracksTitle(selected.size)))
+                                        onShareTracks(selected)
                                         selectionMode = false
                                         selectedIds = emptySet()
                                     }
@@ -1137,7 +1160,7 @@ private fun LibraryScreen(
                             ) {
                                 Icon(
                                     painterResource(R.drawable.ic_share),
-                                    "Share",
+                                    s.shareDesc,
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(20.dp),
                                 )
@@ -1464,11 +1487,16 @@ private fun LibraryScreen(
             },
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
+                val activeTrack = uiState.activeTrack
                 NowPlayingBar(
                     controller = controller,
                     onLyricsClick = onLyricsClick,
                     onExpand = onNowPlayingExpand,
                     activeArt = uiState.activeArt,
+                    isFavorite = activeTrack?.id?.let { it in uiState.favorites } == true,
+                    onFavoriteClick = activeTrack?.let { t -> { onActiveTrackFavoriteClick(t) } },
+                    onShareClick = activeTrack?.let { t -> { onShareTracks(listOf(t)) } },
+                    onDeleteClick = activeTrack?.let { t -> { onDeleteRequest(t) } },
                 )
             },
         ) { inner ->
@@ -1796,21 +1824,13 @@ private fun LibraryScreen(
                                                 title = t.title,
                                                 subtitle = subtitle,
                                                 isFavorite = t.id in uiState.favorites,
-                                                onFavClick = { onToggleFavorite(t.id) },
+                                                onFavClick = { onAddTrackToPlaylist(t) },
                                                 onDeleteClick = {
                                                     if (isTrashTab) onPermanentDeleteRequest(t) else onDeleteRequest(t)
                                                 },
                                                 deleteIsPermanent = isTrashTab,
                                                 restoreMode = isTrashTab,
                                                 onRestoreClick = { onRestoreRequest(t) },
-                                                onRemoveFromTabClick = if (canRemoveFromTab &&
-                                                    uiState.selectedCollectionId != CollectionRepository.FAVORITES_ID
-                                                ) {
-                                                    { onRemoveFromCollection(uiState.selectedCollectionId, setOf(t.id)) }
-                                                } else null,
-                                                onAddToPlaylistClick = if (!isTrashTab) {
-                                                    { onAddTrackToPlaylist(t) }
-                                                } else null,
                                                 onClick = {
                                                     if (selectionMode) {
                                                         val next = if (t.id in selectedIds) selectedIds - t.id else selectedIds + t.id

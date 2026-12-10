@@ -10,6 +10,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
@@ -354,6 +355,84 @@ class PlaybackRepository(private val context: Context) {
     fun skipPrevious() {
         val c = controller ?: return
         if (c.hasPreviousMediaItem()) c.seekToPreviousMediaItem()
+    }
+
+    /**
+     * Removes any queued items matching [trackIds]. If the currently active item is among them,
+     * immediately advances to the next surviving item (or stops if none remain).
+     * Returns true if at least one track remains in the queue.
+     */
+    fun removeTracksFromQueueAndAdvance(trackIds: Set<Long>): Boolean {
+        val c = controller ?: return false
+        if (trackIds.isEmpty()) return c.mediaItemCount > 0
+        val count = c.mediaItemCount
+        if (count == 0) return false
+
+        val trashedIndices = ArrayList<Int>()
+        for (i in 0 until count) {
+            val id = c.getMediaItemAt(i).mediaId.toLongOrNull()
+            if (id != null && id in trackIds) {
+                trashedIndices.add(i)
+            }
+        }
+        if (trashedIndices.isEmpty()) return true
+
+        val trashedSet = trashedIndices.toHashSet()
+        val curIdx = c.currentMediaItemIndex
+        val curId = c.currentMediaItem?.mediaId?.toLongOrNull()
+        val curIsTrashed = curId != null && curId in trackIds
+        val survivingCount = count - trashedIndices.size
+
+        if (survivingCount <= 0) {
+            abStartMs = null
+            abEndMs = null
+            prevTrackId = null
+            pendingResumeTrackId = null
+            c.stop()
+            c.clearMediaItems()
+            updateSnapshot(c)
+            return false
+        }
+
+        if (curIsTrashed) {
+            val wasPlaying = c.isPlaying
+            abStartMs = null
+            abEndMs = null
+            prevTrackId = null
+            pendingResumeTrackId = null
+
+            val playerNext = c.nextMediaItemIndex
+            val nextIdxAfter = ((curIdx + 1) until count).firstOrNull { it !in trashedSet }
+            val nextIdxWrap = (0 until curIdx).firstOrNull { it !in trashedSet }
+            val targetOriginalIdx = when {
+                playerNext != C.INDEX_UNSET && playerNext !in trashedSet -> playerNext
+                nextIdxAfter != null -> nextIdxAfter
+                else -> nextIdxWrap
+            }
+
+            if (targetOriginalIdx != null) {
+                c.seekTo(targetOriginalIdx, 0L)
+            }
+            for (i in trashedIndices.indices.reversed()) {
+                c.removeMediaItem(trashedIndices[i])
+            }
+            val shouldContinuePlaying = targetOriginalIdx != null &&
+                (nextIdxAfter != null ||
+                    (playerNext != C.INDEX_UNSET && playerNext !in trashedSet) ||
+                    c.repeatMode == Player.REPEAT_MODE_ALL)
+            if (shouldContinuePlaying) {
+                if (c.playbackState == Player.STATE_IDLE) c.prepare()
+                if (wasPlaying) c.play()
+            } else {
+                c.pause()
+            }
+        } else {
+            for (i in trashedIndices.indices.reversed()) {
+                c.removeMediaItem(trashedIndices[i])
+            }
+        }
+        updateSnapshot(c)
+        return c.mediaItemCount > 0
     }
 
     fun toggleShuffle(visibleTracks: List<Track> = emptyList()) {

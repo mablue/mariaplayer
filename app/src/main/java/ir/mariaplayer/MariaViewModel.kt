@@ -537,9 +537,11 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
                 initialQueueSeeded = true
                 val saved = playbackRepository.readLastSession()
                 val modes = playbackRepository.readSavedModes()
+                val trashed = uiState.value.trashedIds
+                val nonTrashed = allList.filter { it.id !in trashed }
                 val visibleList = uiState.value.visibleTracks?.takeIf { vis ->
                     saved.trackId != null && vis.any { it.id == saved.trackId }
-                } ?: allList
+                } ?: nonTrashed
                 val idx = saved.trackId?.let { id -> visibleList.indexOfFirst { it.id == id } } ?: -1
                 if (idx >= 0) {
                     val pos = saved.trackId?.let {
@@ -566,9 +568,11 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             navRestoredSignal.await()
             val saved = playbackRepository.readLastSession()
             val modes = playbackRepository.readSavedModes()
+            val trashed = uiState.value.trashedIds
+            val nonTrashed = allList.filter { it.id !in trashed }
             val visibleList = uiState.value.visibleTracks?.takeIf { vis ->
                 saved.trackId != null && vis.any { it.id == saved.trackId }
-            } ?: allList
+            } ?: nonTrashed
             val idx = saved.trackId?.let { id -> visibleList.indexOfFirst { it.id == id } } ?: -1
             if (idx >= 0) {
                 val pos = saved.trackId?.let {
@@ -593,6 +597,9 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onTracksDeletedBroadcast(deletedUris: List<String>, trackIds: Set<Long>) {
+        if (trackIds.isNotEmpty()) {
+            playbackRepository.removeTracksFromQueueAndAdvance(trackIds)
+        }
         if (deletedUris.isNotEmpty() || trackIds.isNotEmpty()) {
             val uriSet = deletedUris.toHashSet()
             rawTracksFlow.value = rawTracksFlow.value?.filterNot {
@@ -716,11 +723,15 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { CollectionRepository.toggleFavorite(getApplication(), trackId) }
     }
 
-    fun trashTrack(trackId: Long) {
+    fun trashTrack(trackId: Long): Boolean {
+        val hasRemaining = playbackRepository.removeTracksFromQueueAndAdvance(setOf(trackId))
         viewModelScope.launch { CollectionRepository.trash(getApplication(), trackId) }
+        return hasRemaining
     }
 
     fun trashTracks(trackIds: List<Long>) {
+        if (trackIds.isEmpty()) return
+        playbackRepository.removeTracksFromQueueAndAdvance(trackIds.toSet())
         viewModelScope.launch {
             for (id in trackIds) CollectionRepository.trash(getApplication(), id)
         }
