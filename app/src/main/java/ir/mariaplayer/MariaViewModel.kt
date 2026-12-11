@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -49,6 +50,7 @@ data class FolderInfo(
     val name: String,
     val trackCount: Int,
     val totalDurationMs: Long,
+    val trackIds: Set<Long> = emptySet(),
 )
 
 data class PlaybackLite(
@@ -274,6 +276,7 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
                         name = name,
                         trackCount = list.size,
                         totalDurationMs = list.sumOf { it.durationMs.coerceAtLeast(0L) },
+                        trackIds = list.mapTo(HashSet(list.size)) { it.id },
                     )
                 }
                 .sortedWith { a, b -> a.name.compareTo(b.name, ignoreCase = true) }
@@ -538,30 +541,9 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch {
                 navRestoredSignal.await()
                 val allList = rawTracksFlow.value ?: return@launch
-                if (allList.isEmpty()) return@launch
+                if (allList.isEmpty() || initialQueueSeeded || controller.mediaItemCount > 0) return@launch
                 initialQueueSeeded = true
-                val saved = playbackRepository.readLastSession()
-                val modes = playbackRepository.readSavedModes()
-                val trashed = uiState.value.trashedIds
-                val nonTrashed = allList.filter { it.id !in trashed }
-                val visibleList = uiState.value.visibleTracks?.takeIf { vis ->
-                    saved.trackId != null &&
-                        saved.trackId !in trashed &&
-                        vis.any { it.id == saved.trackId }
-                } ?: nonTrashed
-                val idx = saved.trackId?.let { id -> visibleList.indexOfFirst { it.id == id } } ?: -1
-                if (idx >= 0) {
-                    val pos = saved.trackId?.let {
-                        PlaybackPrefs.readPosition(getApplication(), it)
-                    } ?: saved.positionMs
-                    playbackRepository.seedInitialQueueIfEmpty(
-                        tracks = visibleList,
-                        startIndex = idx,
-                        startPositionMs = pos,
-                        shuffleEnabled = modes.shuffleEnabled,
-                        repeatMode = modes.repeatMode,
-                    )
-                }
+                seedQueueForRestoredState(allList)
             }
         }
     }
@@ -573,28 +555,64 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         initialQueueSeeded = true
         viewModelScope.launch {
             navRestoredSignal.await()
-            val saved = playbackRepository.readLastSession()
-            val modes = playbackRepository.readSavedModes()
-            val trashed = uiState.value.trashedIds
-            val nonTrashed = allList.filter { it.id !in trashed }
-            val visibleList = uiState.value.visibleTracks?.takeIf { vis ->
-                saved.trackId != null &&
-                    saved.trackId !in trashed &&
-                    vis.any { it.id == saved.trackId }
-            } ?: nonTrashed
-            val idx = saved.trackId?.let { id -> visibleList.indexOfFirst { it.id == id } } ?: -1
-            if (idx >= 0) {
-                val pos = saved.trackId?.let {
-                    PlaybackPrefs.readPosition(getApplication(), it)
-                } ?: saved.positionMs
-                playbackRepository.seedInitialQueueIfEmpty(
-                    tracks = visibleList,
-                    startIndex = idx,
-                    startPositionMs = pos,
-                    shuffleEnabled = modes.shuffleEnabled,
-                    repeatMode = modes.repeatMode,
-                )
+            if (c.mediaItemCount > 0) return@launch
+            seedQueueForRestoredState(allList)
+        }
+    }
+
+    private suspend fun seedQueueForRestoredState(allList: List<Track>) {
+        val ctx = getApplication<Application>()
+        val saved = playbackRepository.readLastSession()
+        val tid = saved.trackId ?: return
+        val modes = playbackRepository.readSavedModes()
+        val collections = CollectionRepository.snapshot(ctx)
+        val trashed = CollectionRepository.trashIds(ctx)
+        if (tid in trashed) return
+        val blacklisted = CollectionRepository.observeBlacklistedIds(ctx).first()
+        if (tid in blacklisted) return
+
+        val selId = selectedCollectionIdFlow.value
+        val selectedColl = collections.firstOrNull { it.id == selId }
+        val excludedIds = CollectionRepository.computeExcludedIds(allList, collections, trashed, blacklisted)
+        val inCollection = selectedColl?.let { coll ->
+            val ownExcl = when {
+                coll.id == CollectionRepository.ALL_ID -> emptySet()
+                coll.excludeFromOthers -> {
+                    val ownIds = CollectionRepository.resolveTracks(
+                        allList, coll, trashed, blacklisted, emptySet()
+                    ).mapTo(HashSet()) { it.id }
+                    excludedIds - ownIds
+                }
+                else -> excludedIds
             }
+            CollectionRepository.resolveTracks(allList, coll, trashed, blacklisted, ownExcl)
+        }
+        val folderView = LibraryPrefs.observeFolderView(ctx).first()
+        val openFolder = openFolderNameFlow.value.orEmpty()
+        val sortMode = LibraryPrefs.readSort(ctx)
+        val sortAsc = LibraryPrefs.observeSortAscending(ctx).first()
+        val scopedList = inCollection?.let { pool ->
+            val filtered = if (folderView && openFolder.isNotEmpty()) {
+                pool.filter { it.folder == openFolder }
+            } else pool
+            filtered.sortedWith(comparatorFor(sortMode, sortAsc))
+        }
+        val nonTrashed = allList
+            .filter { it.id !in trashed && it.id !in blacklisted }
+            .sortedWith(comparatorFor(sortMode, sortAsc))
+        val targetList = scopedList?.takeIf { vis -> vis.any { it.id == tid } }
+            ?: inCollection?.sortedWith(comparatorFor(sortMode, sortAsc))?.takeIf { vis -> vis.any { it.id == tid } }
+            ?: nonTrashed
+        val idx = targetList.indexOfFirst { it.id == tid }
+        if (idx >= 0) {
+            val pos = PlaybackPrefs.readPosition(ctx, tid) ?: saved.positionMs
+            playbackRepository.seedInitialQueueIfEmpty(
+                tracks = targetList,
+                startIndex = idx,
+                startPositionMs = pos,
+                shuffleEnabled = modes.shuffleEnabled,
+                repeatMode = modes.repeatMode,
+            )
         }
     }
 
@@ -686,11 +704,6 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun playAllVisible() {
-        val list = uiState.value.visibleTracks ?: return
-        if (list.isNotEmpty()) playbackRepository.playQueueImmediately(list, startIndex = 0)
-    }
-
     fun setSortMode(mode: SortMode) {
         viewModelScope.launch {
             val ctx = getApplication<Application>()
@@ -735,15 +748,30 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { CollectionRepository.toggleFavorite(getApplication(), trackId) }
     }
 
+    private fun activePlaylistQueueForRemoval(): List<Track>? {
+        val snap = uiState.value
+        if (snap.activeScreen != SavedNavState.SCREEN_LIBRARY) return null
+        if (snap.selectedCollectionId == CollectionRepository.ALL_ID ||
+            snap.selectedCollectionId == CollectionRepository.TRASH_ID
+        ) return null
+        return snap.visibleTracks
+    }
+
     fun trashTrack(trackId: Long): Boolean {
-        val hasRemaining = playbackRepository.removeTracksFromQueueAndAdvance(setOf(trackId))
+        val hasRemaining = playbackRepository.removeTracksFromQueueAndAdvance(
+            trackIds = setOf(trackId),
+            preferredQueue = activePlaylistQueueForRemoval(),
+        )
         viewModelScope.launch { CollectionRepository.trash(getApplication(), trackId) }
         return hasRemaining
     }
 
     fun trashTracks(trackIds: List<Long>) {
         if (trackIds.isEmpty()) return
-        playbackRepository.removeTracksFromQueueAndAdvance(trackIds.toSet())
+        playbackRepository.removeTracksFromQueueAndAdvance(
+            trackIds = trackIds.toSet(),
+            preferredQueue = activePlaylistQueueForRemoval(),
+        )
         viewModelScope.launch {
             for (id in trackIds) CollectionRepository.trash(getApplication(), id)
         }

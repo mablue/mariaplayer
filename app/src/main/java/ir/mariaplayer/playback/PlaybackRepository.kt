@@ -267,6 +267,10 @@ class PlaybackRepository(private val context: Context) {
         val c = controller ?: return
         val currentId = c.currentMediaItem?.mediaId?.toLongOrNull()
         if (currentId == clickedTrack.id && c.mediaItemCount > 0) {
+            val targetIdx = tracks.indexOfFirst { it.id == clickedTrack.id }
+            if (targetIdx >= 0 && !queueMatchesTracks(c, tracks)) {
+                syncQueueAroundCurrent(c, tracks, targetIdx)
+            }
             when {
                 c.playbackState == Player.STATE_ENDED -> {
                     c.seekTo(0L)
@@ -367,11 +371,27 @@ class PlaybackRepository(private val context: Context) {
     /**
      * Removes any queued items matching [trackIds]. If the currently active item is among them,
      * immediately advances to the next surviving item (or stops if none remain).
+     * When [preferredQueue] is supplied and contains the removed active item, aligns the queue
+     * to [preferredQueue] first so playback stays within the user's current playlist.
      * Returns true if at least one track remains in the queue.
      */
-    fun removeTracksFromQueueAndAdvance(trackIds: Set<Long>): Boolean {
+    fun removeTracksFromQueueAndAdvance(
+        trackIds: Set<Long>,
+        preferredQueue: List<Track>? = null,
+    ): Boolean {
         val c = controller ?: return false
         if (trackIds.isEmpty()) return c.mediaItemCount > 0
+        val curId = c.currentMediaItem?.mediaId?.toLongOrNull()
+        if (curId != null &&
+            curId in trackIds &&
+            preferredQueue != null &&
+            !queueMatchesTracks(c, preferredQueue)
+        ) {
+            val idx = preferredQueue.indexOfFirst { it.id == curId }
+            if (idx >= 0) {
+                syncQueueAroundCurrent(c, preferredQueue, idx)
+            }
+        }
         val result = PlayerQueueUtils.removeMatchingAndAdvance(c) { item ->
             val id = item.mediaId.toLongOrNull()
             id != null && id in trackIds
@@ -628,6 +648,33 @@ class PlaybackRepository(private val context: Context) {
         if (posMs <= 1_000L) return 0L
         if (durationMs > 6_000L && posMs >= durationMs - 2_000L) return 0L
         return min(posMs, if (durationMs > 0L) durationMs else posMs)
+    }
+
+    private fun queueMatchesTracks(c: MediaController, tracks: List<Track>): Boolean {
+        if (c.mediaItemCount != tracks.size) return false
+        for (i in tracks.indices) {
+            if (c.getMediaItemAt(i).mediaId.toLongOrNull() != tracks[i].id) return false
+        }
+        return true
+    }
+
+    private fun syncQueueAroundCurrent(c: MediaController, tracks: List<Track>, targetIdx: Int) {
+        if (targetIdx !in tracks.indices) return
+        val curIdx = c.currentMediaItemIndex
+        if (curIdx !in 0 until c.mediaItemCount) return
+        if (c.getMediaItemAt(curIdx).mediaId.toLongOrNull() != tracks[targetIdx].id) return
+        if (curIdx + 1 < c.mediaItemCount) {
+            c.removeMediaItems(curIdx + 1, c.mediaItemCount)
+        }
+        if (curIdx > 0) {
+            c.removeMediaItems(0, curIdx)
+        }
+        if (targetIdx > 0) {
+            c.addMediaItems(0, tracks.subList(0, targetIdx).map(::toMediaItem))
+        }
+        if (targetIdx + 1 < tracks.size) {
+            c.addMediaItems(targetIdx + 1, tracks.subList(targetIdx + 1, tracks.size).map(::toMediaItem))
+        }
     }
 
     private fun toMediaItem(t: Track): MediaItem =

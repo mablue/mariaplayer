@@ -50,7 +50,6 @@ internal fun OpenFolderHeader(
     folderName: String,
     trackCount: Int,
     onBack: () -> Unit,
-    onPlayAll: () -> Unit,
 ) {
     val s = LocalStrings.current
     Surface(
@@ -88,11 +87,6 @@ internal fun OpenFolderHeader(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-            if (trackCount > 0) {
-                TextButton(onClick = onPlayAll, modifier = Modifier.testTag("folder_play_all")) {
-                    Text(s.folderPlayAll, fontWeight = FontWeight.SemiBold)
-                }
             }
         }
     }

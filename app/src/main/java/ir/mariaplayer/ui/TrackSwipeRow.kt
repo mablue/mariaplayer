@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -93,11 +94,15 @@ private enum class SwipeEffectKind {
     RESTORE_SPARK,
 }
 
-private val FavoriteRose = Color(0xFFFF3B6B)
+private val FavoriteRose = Color(0xFFFF3366)
 private val FavoriteGlow = Color(0xFFFF7597)
 private val DislikeSlate = Color(0xFF64748B)
 private val RestoreEmerald = Color(0xFF10B981)
 private val TrashCrimson = Color(0xFFDC2626)
+private val SelectBlueDark = Color(0xFF4C8DFF)
+private val SelectBlueLight = Color(0xFF1D4ED8)
+private val SelectContainerDark = Color(0xFF16294A)
+private val SelectContainerLight = Color(0xFFDBEAFE)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -167,20 +172,22 @@ fun TrackSwipeRow(
         (savedPositionMs.toFloat() / track.durationMs.toFloat()).coerceIn(0.03f, 0.97f)
     } else 0f
 
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val selectAccent = if (isDark) SelectBlueDark else SelectBlueLight
+    val selectContainer = if (isDark) SelectContainerDark else SelectContainerLight
+
     val targetContainer = when {
-        isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
-        isActive && isFavorite && !restoreMode ->
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f)
-        isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.86f)
+        isSelected -> selectContainer.copy(alpha = 0.96f)
+        isActive -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.90f)
         isFavorite && !restoreMode ->
             MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.97f)
         else -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f)
     }
     val targetBorder = when {
-        isSelected -> MaterialTheme.colorScheme.primary
-        isActive && isFavorite && !restoreMode -> FavoriteRose.copy(alpha = 0.90f)
-        isActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.80f)
-        isFavorite && !restoreMode -> FavoriteRose.copy(alpha = 0.68f)
+        isSelected -> selectAccent
+        isActive && isFavorite && !restoreMode -> FavoriteRose.copy(alpha = 0.92f)
+        isActive -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.88f)
+        isFavorite && !restoreMode -> FavoriteRose.copy(alpha = 0.70f)
         else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.52f)
     }
     val containerColor by animateColorAsState(targetContainer, tween(200), label = "rowBg")
@@ -235,7 +242,8 @@ fun TrackSwipeRow(
             contentColor = MaterialTheme.colorScheme.onSurface,
             border = BorderStroke(
                 width = when {
-                    isSelected || isActive -> 1.6.dp
+                    isSelected -> 2.dp
+                    isActive -> 1.75.dp
                     isFavorite && !restoreMode -> 1.35.dp
                     else -> 1.dp
                 },
@@ -501,13 +509,13 @@ fun TrackSwipeRow(
                                         Box(
                                             Modifier
                                                 .fillMaxSize()
-                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.82f)),
+                                                .background(selectAccent.copy(alpha = 0.88f)),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
                                                 painter = painterResource(R.drawable.ic_check),
                                                 contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                tint = Color.White,
                                                 modifier = Modifier.size(22.dp),
                                             )
                                         }
@@ -519,13 +527,13 @@ fun TrackSwipeRow(
                                                 .size(16.dp)
                                                 .clip(CircleShape)
                                                 .background(Color.Black.copy(alpha = 0.45f))
-                                                .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                                                .border(1.5.dp, selectAccent.copy(alpha = 0.9f), CircleShape)
                                         )
                                     } else if (isActive) {
                                         Box(
                                             Modifier
                                                 .fillMaxSize()
-                                                .background(Color.Black.copy(alpha = 0.48f)),
+                                                .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.72f)),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
@@ -533,7 +541,7 @@ fun TrackSwipeRow(
                                                     if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow
                                                 ),
                                                 contentDescription = null,
-                                                tint = Color.White,
+                                                tint = MaterialTheme.colorScheme.onSecondary,
                                                 modifier = Modifier.size(20.dp),
                                             )
                                         }
@@ -567,13 +575,13 @@ fun TrackSwipeRow(
                                 Text(
                                     text = title,
                                     color = when {
-                                        isActive -> MaterialTheme.colorScheme.onPrimaryContainer
-                                        isFavorite && !restoreMode -> MaterialTheme.colorScheme.onSurface
+                                        isSelected -> if (isDark) Color(0xFFDCEBFF) else Color(0xFF1E3A8A)
+                                        isActive -> MaterialTheme.colorScheme.onSecondaryContainer
                                         else -> MaterialTheme.colorScheme.onSurface
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = when {
-                                        isActive -> FontWeight.Bold
+                                        isSelected || isActive -> FontWeight.Bold
                                         isFavorite && !restoreMode -> FontWeight.Bold
                                         else -> FontWeight.SemiBold
                                     },
@@ -583,24 +591,29 @@ fun TrackSwipeRow(
                                     Spacer(Modifier.height(3.dp))
                                     Text(
                                         text = subtitle,
-                                        color = if (isActive) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = when {
+                                            isSelected -> (if (isDark) Color(0xFFDCEBFF) else Color(0xFF1E3A8A)).copy(alpha = 0.82f)
+                                            isActive -> MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.82f)
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         softWrap = true,
                                     )
                                 }
                                 if (resumeFraction > 0f && !isActive) {
+                                    val resumeColor = if (resumeFraction >= 0.85f) {
+                                        RestoreEmerald
+                                    } else {
+                                        MaterialTheme.colorScheme.tertiary
+                                    }
                                     Spacer(Modifier.height(4.dp))
                                     Surface(
-                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                        color = resumeColor.copy(alpha = 0.16f),
                                         shape = RoundedCornerShape(6.dp),
                                     ) {
                                         Text(
                                             text = strings.resumeLabel((resumeFraction * 100).toInt()),
-                                            color = MaterialTheme.colorScheme.primary,
+                                            color = resumeColor,
                                             style = MaterialTheme.typography.labelSmall,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -612,19 +625,23 @@ fun TrackSwipeRow(
                         }
 
                         if (resumeFraction > 0f) {
-                            val trackTint = MaterialTheme.colorScheme.primary.copy(
-                                alpha = if (isActive) 0.92f else 0.55f
-                            )
+                            val barHeight = if (isActive) 3.5.dp else 2.5.dp
+                            val trackTint = when {
+                                isSelected -> selectAccent.copy(alpha = 0.90f)
+                                isActive -> MaterialTheme.colorScheme.secondary
+                                resumeFraction >= 0.85f -> RestoreEmerald.copy(alpha = 0.80f)
+                                else -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.78f)
+                            }
                             Box(
                                 Modifier
                                     .fillMaxWidth()
-                                    .height(2.5.dp)
+                                    .height(barHeight)
                                     .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
                             ) {
                                 Box(
                                     Modifier
                                         .fillMaxWidth(resumeFraction)
-                                        .height(2.5.dp)
+                                        .height(barHeight)
                                         .background(trackTint)
                                 )
                             }

@@ -41,7 +41,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -106,7 +105,6 @@ fun LibraryScreen(
     onQueryChange: (String) -> Unit,
     onToggleFolderView: (Boolean) -> Unit,
     onOpenFolder: (String?) -> Unit,
-    onPlayAllVisible: () -> Unit,
     onShuffleClick: () -> Unit,
     onTrackClick: (Track) -> Unit,
     onOpenDisplayOptions: () -> Unit,
@@ -681,59 +679,6 @@ fun LibraryScreen(
                 }
             },
         ) { inner ->
-            val folderChip: @Composable (Boolean) -> Unit = { showLabel ->
-                Surface(
-                    onClick = { onToggleFolderView(!uiState.folderViewEnabled) },
-                    shape = RoundedCornerShape(18.dp),
-                    color = if (uiState.folderViewEnabled) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    },
-                    border = BorderStroke(
-                        1.dp,
-                        if (uiState.folderViewEnabled) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                        }
-                    ),
-                    modifier = Modifier.testTag("folder_view_toggle"),
-                ) {
-                    Row(
-                        Modifier.padding(
-                            horizontal = if (showLabel) 12.dp else 10.dp,
-                            vertical = 7.dp,
-                        ),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            painterResource(R.drawable.ic_folder),
-                            contentDescription = s.folderViewToggleDesc,
-                            tint = if (uiState.folderViewEnabled) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(16.dp),
-                        )
-                        if (showLabel) {
-                            Text(
-                                text = s.backToFolders,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (uiState.folderViewEnabled) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-
             val trashBannerBlock: @Composable () -> Unit = {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
@@ -807,7 +752,8 @@ fun LibraryScreen(
                                         val activeTrack = uiState.activeTrack
                                         val isActiveFolder = activeTrack != null &&
                                             activeTrack.folder.isNotEmpty() &&
-                                            activeTrack.folder == folder.name
+                                            activeTrack.folder == folder.name &&
+                                            activeTrack.id in folder.trackIds
                                         val folderIsPlaying = isActiveFolder && uiState.playback.isPlaying
                                         val folderBg by animateColorAsState(
                                             targetValue = if (isActiveFolder) {
@@ -983,7 +929,6 @@ fun LibraryScreen(
                                         folderName = uiState.openFolderName,
                                         trackCount = 0,
                                         onBack = { onOpenFolder(null) },
-                                        onPlayAll = onPlayAllVisible,
                                     )
                                 }
                                 EmptyStateView(
@@ -1006,7 +951,6 @@ fun LibraryScreen(
                                         folderName = uiState.openFolderName,
                                         trackCount = visible.size,
                                         onBack = { onOpenFolder(null) },
-                                        onPlayAll = onPlayAllVisible,
                                     )
                                 }
 
@@ -1196,6 +1140,8 @@ fun LibraryScreen(
                 }
             }
 
+            val showFolderToggle = !uiState.scanning && !isTrashTab
+
             if (isLandscape) {
                 Row(
                     Modifier
@@ -1212,26 +1158,9 @@ fun LibraryScreen(
                                 onLongPress = onEditCollection,
                                 onManageTabs = onOpenManageTabs,
                                 counts = uiState.collectionCounts,
-                                trailingContent = if (!uiState.scanning && !isTrashTab) {
-                                    {
-                                        Spacer(Modifier.width(4.dp))
-                                        folderChip(true)
-                                        if (!visible.isNullOrEmpty() && !(uiState.folderViewEnabled && uiState.openFolderName == null)) {
-                                            Spacer(Modifier.width(4.dp))
-                                            IconButton(
-                                                onClick = onPlayAllVisible,
-                                                modifier = Modifier.minimumInteractiveComponentSize(),
-                                            ) {
-                                                Icon(
-                                                    painterResource(R.drawable.ic_play_arrow),
-                                                    contentDescription = s.folderPlayAll,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(21.dp),
-                                                )
-                                            }
-                                        }
-                                    }
-                                } else null,
+                                showFolderToggle = showFolderToggle,
+                                folderViewEnabled = uiState.folderViewEnabled,
+                                onToggleFolderView = onToggleFolderView,
                             )
                             if (isTrashTab && !visible.isNullOrEmpty()) {
                                 trashBannerBlock()
@@ -1267,40 +1196,9 @@ fun LibraryScreen(
                             onLongPress = onEditCollection,
                             onManageTabs = onOpenManageTabs,
                             counts = uiState.collectionCounts,
-                            headerExtra = if (!uiState.scanning && !isTrashTab) {
-                                {
-                                    Row(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(bottom = 4.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        folderChip(true)
-                                        if (!visible.isNullOrEmpty() && !(uiState.folderViewEnabled && uiState.openFolderName == null)) {
-                                            FilledTonalButton(
-                                                onClick = onPlayAllVisible,
-                                                shape = RoundedCornerShape(18.dp),
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                                modifier = Modifier.height(34.dp),
-                                            ) {
-                                                Icon(
-                                                    painterResource(R.drawable.ic_play_arrow),
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(15.dp),
-                                                )
-                                                Spacer(Modifier.width(3.dp))
-                                                Text(
-                                                    s.folderPlayAll,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            } else null,
+                            showFolderToggle = showFolderToggle,
+                            folderViewEnabled = uiState.folderViewEnabled,
+                            onToggleFolderView = onToggleFolderView,
                             modifier = Modifier
                                 .weight(0.66f)
                                 .widthIn(min = 190.dp, max = 260.dp)
@@ -1338,41 +1236,13 @@ fun LibraryScreen(
                         onLongPress = onEditCollection,
                         onManageTabs = onOpenManageTabs,
                         counts = uiState.collectionCounts,
+                        showFolderToggle = showFolderToggle,
+                        folderViewEnabled = uiState.folderViewEnabled,
+                        onToggleFolderView = onToggleFolderView,
                     )
 
                     if (isTrashTab && !visible.isNullOrEmpty()) {
                         trashBannerBlock()
-                    } else if (!uiState.scanning && !isTrashTab) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            folderChip(true)
-
-                            if (!visible.isNullOrEmpty() && !(uiState.folderViewEnabled && uiState.openFolderName == null)) {
-                                FilledTonalButton(
-                                    onClick = onPlayAllVisible,
-                                    shape = RoundedCornerShape(18.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                    modifier = Modifier.height(34.dp),
-                                ) {
-                                    Icon(
-                                        painterResource(R.drawable.ic_play_arrow),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        s.folderPlayAll,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
-                        }
                     }
 
                     listContentBlock(Modifier.weight(1f))

@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,7 +65,9 @@ fun CollectionBar(
     onManageTabs: () -> Unit,
     modifier: Modifier = Modifier,
     counts: Map<String, Int> = emptyMap(),
-    trailingContent: (@Composable () -> Unit)? = null,
+    showFolderToggle: Boolean = false,
+    folderViewEnabled: Boolean = false,
+    onToggleFolderView: ((Boolean) -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
     Column(modifier = modifier.fillMaxWidth()) {
@@ -145,6 +149,61 @@ fun CollectionBar(
                 }
             }
 
+            if (showFolderToggle && onToggleFolderView != null) {
+                val folderTint by animateColorAsState(
+                    targetValue = if (folderViewEnabled) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(180),
+                    label = "folderTabColor",
+                )
+                Column(
+                    modifier = Modifier
+                        .width(IntrinsicSize.Max)
+                        .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+                        .minimumInteractiveComponentSize()
+                        .clickable { onToggleFolderView(!folderViewEnabled) }
+                        .testTag("folder_view_toggle")
+                        .padding(horizontal = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        modifier = Modifier.padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (folderViewEnabled) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                )
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_folder),
+                                contentDescription = strings.folderViewToggleDesc,
+                                tint = folderTint,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                            .background(
+                                if (folderViewEnabled) MaterialTheme.colorScheme.primary
+                                else Color.Transparent
+                            ),
+                    )
+                }
+            }
+
             IconButton(
                 onClick = onAdd,
                 modifier = Modifier.minimumInteractiveComponentSize(),
@@ -167,7 +226,6 @@ fun CollectionBar(
                     modifier = Modifier.size(19.dp),
                 )
             }
-            trailingContent?.invoke()
         }
         HorizontalDivider(
             thickness = 1.dp,
@@ -187,7 +245,9 @@ fun CollectionSidePanel(
     onManageTabs: () -> Unit,
     modifier: Modifier = Modifier,
     counts: Map<String, Int> = emptyMap(),
-    headerExtra: (@Composable () -> Unit)? = null,
+    showFolderToggle: Boolean = false,
+    folderViewEnabled: Boolean = false,
+    onToggleFolderView: ((Boolean) -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
     Column(
@@ -208,6 +268,39 @@ fun CollectionSidePanel(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (showFolderToggle && onToggleFolderView != null) {
+                IconButton(
+                    onClick = { onToggleFolderView(!folderViewEnabled) },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("folder_view_toggle"),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (folderViewEnabled) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    Color.Transparent
+                                }
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_folder),
+                            contentDescription = strings.folderViewToggleDesc,
+                            tint = if (folderViewEnabled) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+            }
             IconButton(
                 onClick = onAdd,
                 modifier = Modifier.minimumInteractiveComponentSize(),
@@ -231,8 +324,6 @@ fun CollectionSidePanel(
                 )
             }
         }
-
-        headerExtra?.invoke()
 
         Spacer(Modifier.height(4.dp))
 

@@ -387,8 +387,10 @@ private fun AppRoot(
         if (!uiState.playback.isPlaying || hasSavedPos) {
             lastAutoScrolledTid = tid
             val activeFld = uiState.activeTrack?.folder
-            if (!activeFld.isNullOrEmpty()) {
-                lastAutoScrolledFolder = activeFld
+            if (!activeFld.isNullOrEmpty() &&
+                uiState.folderItems.any { it.name == activeFld && tid in it.trackIds }
+            ) {
+                lastAutoScrolledFolder = "${uiState.selectedCollectionId}:$activeFld"
             }
         }
     }
@@ -454,15 +456,20 @@ private fun AppRoot(
         lastAutoScrolledTid = tid
     }
 
+    val activeTrackId = uiState.playback.trackId
     val activeFolderName = uiState.activeTrack?.folder?.takeIf { it.isNotEmpty() }
-    val activeFolderIndex = remember(uiState.folderItems, activeFolderName) {
-        if (activeFolderName == null) -1
-        else uiState.folderItems.indexOfFirst { it.name == activeFolderName }
+    val activeFolderIndex = remember(uiState.folderItems, activeFolderName, activeTrackId) {
+        if (activeFolderName == null || activeTrackId == null) -1
+        else uiState.folderItems.indexOfFirst {
+            it.name == activeFolderName && activeTrackId in it.trackIds
+        }
     }
 
     LaunchedEffect(
         uiState.navRestored,
         uiState.activeScreen,
+        uiState.selectedCollectionId,
+        activeTrackId,
         activeFolderName,
         activeFolderIndex,
         currentFolderScrollKey,
@@ -474,7 +481,9 @@ private fun AppRoot(
         if (!showingFolderList) return@LaunchedEffect
         if (folderRestoredKey != currentFolderScrollKey) return@LaunchedEffect
         val fld = activeFolderName ?: return@LaunchedEffect
-        if (lastAutoScrolledFolder == fld) return@LaunchedEffect
+        val tid = activeTrackId ?: return@LaunchedEffect
+        val fldKey = "${uiState.selectedCollectionId}:$fld:$tid"
+        if (lastAutoScrolledFolder == fldKey) return@LaunchedEffect
         val idx = activeFolderIndex
         if (idx < 0) return@LaunchedEffect
 
@@ -497,7 +506,7 @@ private fun AppRoot(
                 folderListState.animateScrollToItem(idx, targetOff)
             }
         }
-        lastAutoScrolledFolder = fld
+        lastAutoScrolledFolder = fldKey
     }
 
     // Guard against stale restored player/lyrics screen if library has no resumable track
@@ -719,7 +728,6 @@ private fun AppRoot(
                     }
                     viewModel.openFolder(folder)
                 },
-                onPlayAllVisible = { viewModel.playAllVisible() },
                 onShuffleClick = { viewModel.toggleShuffle() },
                 onTrackClick = { viewModel.onTrackClick(it) },
                 onOpenDisplayOptions = { showDisplayOptionsDialog = true },
