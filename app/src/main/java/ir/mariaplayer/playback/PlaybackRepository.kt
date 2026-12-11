@@ -144,7 +144,14 @@ class PlaybackRepository(private val context: Context) {
             }
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-                controller?.let { updateSnapshot(it) }
+                val c = controller ?: return
+                if (c.mediaItemCount == 0) {
+                    abStartMs = null
+                    abEndMs = null
+                    prevTrackId = null
+                    pendingResumeTrackId = null
+                }
+                updateSnapshot(c)
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -365,74 +372,43 @@ class PlaybackRepository(private val context: Context) {
     fun removeTracksFromQueueAndAdvance(trackIds: Set<Long>): Boolean {
         val c = controller ?: return false
         if (trackIds.isEmpty()) return c.mediaItemCount > 0
-        val count = c.mediaItemCount
-        if (count == 0) return false
-
-        val trashedIndices = ArrayList<Int>()
-        for (i in 0 until count) {
-            val id = c.getMediaItemAt(i).mediaId.toLongOrNull()
-            if (id != null && id in trackIds) {
-                trashedIndices.add(i)
-            }
+        val result = PlayerQueueUtils.removeMatchingAndAdvance(c) { item ->
+            val id = item.mediaId.toLongOrNull()
+            id != null && id in trackIds
         }
-        if (trashedIndices.isEmpty()) return true
-
-        val trashedSet = trashedIndices.toHashSet()
-        val curIdx = c.currentMediaItemIndex
-        val curId = c.currentMediaItem?.mediaId?.toLongOrNull()
-        val curIsTrashed = curId != null && curId in trackIds
-        val survivingCount = count - trashedIndices.size
-
-        if (survivingCount <= 0) {
+        if (result.currentWasRemoved || !result.hasRemaining) {
             abStartMs = null
             abEndMs = null
             prevTrackId = null
             pendingResumeTrackId = null
-            c.stop()
-            c.clearMediaItems()
-            updateSnapshot(c)
-            return false
         }
-
-        if (curIsTrashed) {
-            val wasPlaying = c.isPlaying
-            abStartMs = null
-            abEndMs = null
-            prevTrackId = null
-            pendingResumeTrackId = null
-
-            val playerNext = c.nextMediaItemIndex
-            val nextIdxAfter = ((curIdx + 1) until count).firstOrNull { it !in trashedSet }
-            val nextIdxWrap = (0 until curIdx).firstOrNull { it !in trashedSet }
-            val targetOriginalIdx = when {
-                playerNext != C.INDEX_UNSET && playerNext !in trashedSet -> playerNext
-                nextIdxAfter != null -> nextIdxAfter
-                else -> nextIdxWrap
-            }
-
-            if (targetOriginalIdx != null) {
-                c.seekTo(targetOriginalIdx, 0L)
-            }
-            for (i in trashedIndices.indices.reversed()) {
-                c.removeMediaItem(trashedIndices[i])
-            }
-            val shouldContinuePlaying = targetOriginalIdx != null &&
-                (nextIdxAfter != null ||
-                    (playerNext != C.INDEX_UNSET && playerNext !in trashedSet) ||
-                    c.repeatMode == Player.REPEAT_MODE_ALL)
-            if (shouldContinuePlaying) {
-                if (c.playbackState == Player.STATE_IDLE) c.prepare()
-                if (wasPlaying) c.play()
-            } else {
-                c.pause()
-            }
-        } else {
-            for (i in trashedIndices.indices.reversed()) {
-                c.removeMediaItem(trashedIndices[i])
+        if (result.removedCount > 0) {
+            val nextTid = c.currentMediaItem?.mediaId?.toLongOrNull()
+            saveScope.launch {
+                if (!result.hasRemaining) {
+                    PlaybackPrefs.clearSessionIfMatches(context, trackIds)
+                } else if (result.currentWasRemoved && nextTid != null) {
+                    PlaybackPrefs.save(context, nextTid, 0L)
+                }
             }
         }
         updateSnapshot(c)
-        return c.mediaItemCount > 0
+        return result.hasRemaining
+    }
+
+    fun clearEphemeralStateForTracks(trackIds: Set<Long>) {
+        if (trackIds.isEmpty()) return
+        val curTid = controller?.currentMediaItem?.mediaId?.toLongOrNull()
+        if ((curTid != null && curTid in trackIds) ||
+            (prevTrackId != null && prevTrackId in trackIds) ||
+            (pendingResumeTrackId != null && pendingResumeTrackId in trackIds)
+        ) {
+            abStartMs = null
+            abEndMs = null
+            prevTrackId = null
+            pendingResumeTrackId = null
+        }
+        controller?.let { updateSnapshot(it) }
     }
 
     fun toggleShuffle(visibleTracks: List<Track> = emptyList()) {

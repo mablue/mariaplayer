@@ -359,16 +359,14 @@ fun LyricsDisplayScreen(
                         color = onBg,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        softWrap = true,
                     )
                     if (editArtist.isNotBlank()) {
                         Text(
                             editArtist,
                             color = onMuted,
                             style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            softWrap = true,
                         )
                     }
                 }
@@ -907,16 +905,14 @@ private fun ResultCard(r: LyricsResult, onClick: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+                softWrap = true,
             )
             if (r.artist.isNotBlank()) {
                 Text(
                     r.artist,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    softWrap = true,
                 )
             }
             if (preview.isNotBlank()) {
@@ -963,8 +959,7 @@ private fun PreviewBody(
                     color = MaterialTheme.colorScheme.onBackground,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    softWrap = true,
                 )
                 Text(
                     "${sourceLabel(result.source)} · " +
@@ -972,8 +967,7 @@ private fun PreviewBody(
                         (if (result.artist.isNotBlank()) " · ${result.artist}" else ""),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    softWrap = true,
                 )
             }
         }

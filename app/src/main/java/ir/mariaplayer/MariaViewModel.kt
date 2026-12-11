@@ -477,7 +477,12 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
                     geniusTimeoutMs = 4000,
                     ovhTimeoutMs = 2500,
                     totalBudgetMs = 5500L,
-                ).fetchAll(norm.title, norm.artist, (track.durationMs / 1000L).toInt())
+                ).fetchAll(
+                    title = norm.title,
+                    artist = norm.artist,
+                    durationSec = (track.durationMs / 1000L).toInt(),
+                    respectCooldown = true,
+                )
             }.getOrNull().orEmpty()
             if (results.isNotEmpty() && playbackRepository.state.value.trackId == tid) {
                 LyricsProbeCache.put(tid, results)
@@ -540,7 +545,9 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
                 val trashed = uiState.value.trashedIds
                 val nonTrashed = allList.filter { it.id !in trashed }
                 val visibleList = uiState.value.visibleTracks?.takeIf { vis ->
-                    saved.trackId != null && vis.any { it.id == saved.trackId }
+                    saved.trackId != null &&
+                        saved.trackId !in trashed &&
+                        vis.any { it.id == saved.trackId }
                 } ?: nonTrashed
                 val idx = saved.trackId?.let { id -> visibleList.indexOfFirst { it.id == id } } ?: -1
                 if (idx >= 0) {
@@ -571,7 +578,9 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             val trashed = uiState.value.trashedIds
             val nonTrashed = allList.filter { it.id !in trashed }
             val visibleList = uiState.value.visibleTracks?.takeIf { vis ->
-                saved.trackId != null && vis.any { it.id == saved.trackId }
+                saved.trackId != null &&
+                    saved.trackId !in trashed &&
+                    vis.any { it.id == saved.trackId }
             } ?: nonTrashed
             val idx = saved.trackId?.let { id -> visibleList.indexOfFirst { it.id == id } } ?: -1
             if (idx >= 0) {
@@ -598,7 +607,7 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onTracksDeletedBroadcast(deletedUris: List<String>, trackIds: Set<Long>) {
         if (trackIds.isNotEmpty()) {
-            playbackRepository.removeTracksFromQueueAndAdvance(trackIds)
+            playbackRepository.clearEphemeralStateForTracks(trackIds)
         }
         if (deletedUris.isNotEmpty() || trackIds.isNotEmpty()) {
             val uriSet = deletedUris.toHashSet()
@@ -608,7 +617,10 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (trackIds.isNotEmpty()) {
             viewModelScope.launch {
-                CollectionRepository.permanentDeleteMultiple(getApplication(), trackIds)
+                val ctx = getApplication<Application>()
+                CollectionRepository.permanentDeleteMultiple(ctx, trackIds)
+                PlaybackPrefs.clearPositions(ctx, trackIds)
+                PlaybackPrefs.clearSessionIfMatches(ctx, trackIds)
             }
         }
     }

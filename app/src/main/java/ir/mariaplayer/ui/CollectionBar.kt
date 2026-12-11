@@ -278,8 +278,7 @@ fun ManageTabsDialog(
                                         coll.displayLabel(s),
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        softWrap = true,
                                     )
                                     if (coll.isParametric) {
                                         Text(

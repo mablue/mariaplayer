@@ -101,11 +101,36 @@ object PlaybackPrefs {
 
     suspend fun clearPosition(context: Context, trackId: Long) {
         PlaybackDiagnostics.clearPositionCalls.incrementAndGet()
+        context.collectionStoreClearPosition(context, setOf(trackId))
+    }
+
+    suspend fun clearPositions(context: Context, trackIds: Set<Long>) {
+        if (trackIds.isEmpty()) return
+        context.collectionStoreClearPosition(context, trackIds)
+    }
+
+    suspend fun clearSessionIfMatches(context: Context, trackIds: Set<Long>) {
+        if (trackIds.isEmpty()) return
+        context.dataStore.edit { p ->
+            val currentTrack = p[KEY_TRACK]
+            if (currentTrack != null && currentTrack in trackIds) {
+                p.remove(KEY_TRACK)
+                p.remove(KEY_POS)
+            }
+        }
+    }
+
+    private suspend fun Context.collectionStoreClearPosition(context: Context, trackIds: Set<Long>) {
         context.dataStore.edit { p ->
             val current = p[KEY_POSITIONS] ?: return@edit
             val map = try { JSONObject(current) } catch (_: Exception) { return@edit }
-            map.remove(trackId.toString())
-            p[KEY_POSITIONS] = map.toString()
+            var changed = false
+            for (id in trackIds) {
+                if (map.remove(id.toString()) != null) changed = true
+            }
+            if (changed) {
+                p[KEY_POSITIONS] = map.toString()
+            }
         }
     }
 }

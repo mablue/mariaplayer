@@ -96,7 +96,7 @@ fun AddToPlaylistSheet(
                     tracks[0].title,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    softWrap = true,
                     modifier = Modifier.padding(horizontal = 20.dp),
                 )
             }

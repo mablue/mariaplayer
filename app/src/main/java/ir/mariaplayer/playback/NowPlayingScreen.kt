@@ -323,8 +323,7 @@ fun NowPlayingScreen(
                     state.title.ifBlank { "—" },
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    softWrap = true,
                     textAlign = TextAlign.Center,
                     color = onBg,
                 )
@@ -334,8 +333,7 @@ fun NowPlayingScreen(
                         state.artist,
                         style = MaterialTheme.typography.bodyLarge,
                         color = onMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        softWrap = true,
                         textAlign = TextAlign.Center,
                     )
                 }

@@ -216,18 +216,16 @@ fun NowPlayingBar(
                         Text(
                             state.title,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
+                            softWrap = true,
                         )
                         if (state.artist.isNotEmpty()) {
                             Text(
                                 state.artist,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                softWrap = true,
                             )
                         }
                     }

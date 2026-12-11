@@ -1,6 +1,8 @@
 package ir.mariaplayer.lyrics
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -25,16 +27,20 @@ object GeniusProvider {
         title: String,
         artist: String,
         timeoutMs: Int = 15_000,
+        onConnection: ((HttpURLConnection) -> Unit)? = null,
+        isCancelled: () -> Boolean = { false },
     ): LyricsFetchResult? = withContext(Dispatchers.IO) {
+        if (isCancelled() || !currentCoroutineContext().isActive) return@withContext null
         val q = "$artist $title".trim()
         val searchUrl = "https://genius.com/api/search/multi?q=" +
             URLEncoder.encode(q, "UTF-8")
 
-        val candidates = trySearch(searchUrl, timeoutMs) ?: return@withContext null
+        val candidates = trySearch(searchUrl, timeoutMs, onConnection) ?: return@withContext null
         if (candidates.isEmpty()) return@withContext null
 
         for (c in candidates.take(3)) {
-            val lyrics = tryLyrics(c.url, timeoutMs) ?: continue
+            if (isCancelled() || !currentCoroutineContext().isActive) return@withContext null
+            val lyrics = tryLyrics(c.url, timeoutMs, onConnection) ?: continue
             if (lyrics.length < 30) continue
             if (isValid(title, artist, c.trackName, c.artistName, lyrics)) {
                 return@withContext LyricsFetchResult.Found(
@@ -53,9 +59,13 @@ object GeniusProvider {
 
     private data class Cand(val trackName: String, val artistName: String, val url: String)
 
-    private fun trySearch(url: String, timeoutMs: Int): List<Cand>? {
+    private fun trySearch(
+        url: String,
+        timeoutMs: Int,
+        onConnection: ((HttpURLConnection) -> Unit)?,
+    ): List<Cand>? {
         return try {
-            val body = httpGet(url, timeoutMs) ?: return null
+            val body = httpGet(url, timeoutMs, onConnection) ?: return null
             val sections = JSONObject(body).getJSONObject("response").getJSONArray("sections")
             val out = mutableListOf<Cand>()
             for (i in 0 until sections.length()) {
@@ -81,9 +91,13 @@ object GeniusProvider {
         } catch (_: Exception) { null }
     }
 
-    private fun tryLyrics(url: String, timeoutMs: Int): String? {
+    private fun tryLyrics(
+        url: String,
+        timeoutMs: Int,
+        onConnection: ((HttpURLConnection) -> Unit)?,
+    ): String? {
         return try {
-            val html = httpGet(url, timeoutMs) ?: return null
+            val html = httpGet(url, timeoutMs, onConnection) ?: return null
             val chunks = extractContainers(html)
             if (chunks.isEmpty()) return null
             val text = chunks.joinToString("\n") { raw ->
@@ -138,13 +152,20 @@ object GeniusProvider {
         return out
     }
 
-    private fun httpGet(url: String, timeoutMs: Int): String? {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = timeoutMs
-            readTimeout = timeoutMs
-            setRequestProperty("User-Agent", UA)
-            setRequestProperty("Accept", "application/json,text/html")
-        }
+    private fun httpGet(
+        url: String,
+        timeoutMs: Int,
+        onConnection: ((HttpURLConnection) -> Unit)?,
+    ): String? {
+        val conn = try {
+            (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = minOf(timeoutMs, 3000)
+                readTimeout = timeoutMs
+                setRequestProperty("User-Agent", UA)
+                setRequestProperty("Accept", "application/json,text/html")
+            }
+        } catch (_: Exception) { return null }
+        onConnection?.invoke(conn)
         return try {
             if (conn.responseCode != 200) null
             else conn.inputStream.bufferedReader().use { it.readText() }

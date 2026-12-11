@@ -1,17 +1,12 @@
 package ir.mariaplayer.playback
 
-import android.app.ActivityManager
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Process
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -29,6 +24,7 @@ import ir.mariaplayer.MainActivity
 import ir.mariaplayer.R
 import ir.mariaplayer.data.CollectionRepository
 import ir.mariaplayer.data.CollectionRule
+import ir.mariaplayer.data.PlaybackPrefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -50,18 +46,43 @@ class PlaybackService : MediaSessionService(), MediaSession.Callback {
 
     private val deleteReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            val deletedUri = intent?.getStringExtra(EXTRA_DELETED_URI) ?: return
-            val player = mediaSession?.player ?: return
-            val toRemove = ArrayList<Int>()
-            for (i in 0 until player.mediaItemCount) {
-                if (player.getMediaItemAt(i).localConfiguration?.uri?.toString() == deletedUri) {
-                    toRemove.add(i)
-                }
+            if (intent == null) return
+            val uris = HashSet<String>().apply {
+                intent.getStringArrayListExtra(EXTRA_DELETED_URIS)?.let { addAll(it) }
+                intent.getStringExtra(EXTRA_DELETED_URI)?.takeIf { it.isNotBlank() }?.let { add(it) }
             }
-            for (i in toRemove.sortedDescending()) {
-                try { player.removeMediaItem(i) }
-                catch (e: Exception) {
-                    android.util.Log.w("PlaybackService", "removeMediaItem($i) failed", e)
+            val ids = HashSet<Long>().apply {
+                intent.getLongArrayExtra(EXTRA_DELETED_TRACK_IDS)?.forEach { if (it > 0L) add(it) }
+                val singleId = intent.getLongExtra(EXTRA_DELETED_TRACK_ID, -1L)
+                if (singleId > 0L) add(singleId)
+            }
+            if (uris.isEmpty() && ids.isEmpty()) return
+
+            val player = mediaSession?.player
+            if (player != null) {
+                val result = PlayerQueueUtils.removeMatchingAndAdvance(player) { item ->
+                    val id = item.mediaId.toLongOrNull()
+                    val uri = item.localConfiguration?.uri?.toString()
+                    (id != null && id in ids) || (uri != null && uri in uris)
+                }
+                val nextId = player.currentMediaItem?.mediaId?.toLongOrNull()
+                updateCustomLayout()
+                if (ids.isNotEmpty()) {
+                    scope.launch {
+                        CollectionRepository.permanentDeleteMultiple(this@PlaybackService, ids)
+                        PlaybackPrefs.clearPositions(this@PlaybackService, ids)
+                        if (!result.hasRemaining) {
+                            PlaybackPrefs.clearSessionIfMatches(this@PlaybackService, ids)
+                        } else if (nextId != null && result.currentWasRemoved) {
+                            PlaybackPrefs.save(this@PlaybackService, nextId, 0L)
+                        }
+                    }
+                }
+            } else if (ids.isNotEmpty()) {
+                scope.launch {
+                    CollectionRepository.permanentDeleteMultiple(this@PlaybackService, ids)
+                    PlaybackPrefs.clearPositions(this@PlaybackService, ids)
+                    PlaybackPrefs.clearSessionIfMatches(this@PlaybackService, ids)
                 }
             }
         }
@@ -219,11 +240,18 @@ class PlaybackService : MediaSessionService(), MediaSession.Callback {
             CMD_DELETE -> {
                 val id = session.player.currentMediaItem?.mediaId?.toLongOrNull()
                 if (id != null) {
+                    val result = PlayerQueueUtils.removeMatchingAndAdvance(session.player) { item ->
+                        item.mediaId.toLongOrNull() == id
+                    }
+                    val nextId = session.player.currentMediaItem?.mediaId?.toLongOrNull()
+                    updateCustomLayout()
                     scope.launch {
                         CollectionRepository.trash(this@PlaybackService, id)
-                        val player = session.player
-                        if (player.hasNextMediaItem()) player.seekToNextMediaItem()
-                        else player.pause()
+                        if (!result.hasRemaining) {
+                            PlaybackPrefs.clearSessionIfMatches(this@PlaybackService, setOf(id))
+                        } else if (nextId != null && result.currentWasRemoved) {
+                            PlaybackPrefs.save(this@PlaybackService, nextId, 0L)
+                        }
                     }
                 }
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -232,13 +260,6 @@ class PlaybackService : MediaSessionService(), MediaSession.Callback {
         return super.onCustomCommand(session, controller, customCommand, args)
     }
 
-    /**
-     * A MediaSessionService cannot start an Activity directly on Android 10+.
-     * Try the direct launch (works when the app is foregrounded). If the
-     * background-activity-launch guard rejects it, post a heads-up
-     * notification whose action is a getActivity PendingIntent — a
-     * notification-initiated PendingIntent is granted BAL.
-     */
     override fun onGetSession(
         controllerInfo: MediaSession.ControllerInfo,
     ): MediaSession? = mediaSession
@@ -254,7 +275,5 @@ class PlaybackService : MediaSessionService(), MediaSession.Callback {
     companion object {
         const val CMD_FAVORITE = "ir.mariaplayer.FAVORITE"
         const val CMD_DELETE = "ir.mariaplayer.DELETE"
-        private const val CHANNEL_DELETE = "delete_confirm"
-        private const val NOTIF_DELETE_ID = 9001
     }
 }

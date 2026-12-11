@@ -216,6 +216,13 @@ data class AppStrings(
     val movedToPlaylistToast: (String) -> String = { c -> "Moved to $c" },
     val movedCountToPlaylistToast: (Int, String) -> String = { n, c -> "Moved $n to $c" },
     val shareDesc: String = "Share",
+    val swipeFavoriteLabel: String = "Favorite",
+    val swipeDislikeLabel: String = "Dislike",
+    val swipeTrashLabel: String = "Trash",
+    val swipeRestoreLabel: String = "Restore",
+    val swipeDeleteForeverLabel: String = "Delete",
+    val likedToast: (String) -> String = { t -> "Added to Favorites: $t" },
+    val dislikedToast: (String) -> String = { t -> "Removed from Favorites: $t" },
 )
 
 val EnglishStrings = AppStrings(
@@ -224,7 +231,7 @@ val EnglishStrings = AppStrings(
     scanningLibrary = "Scanning music library...",
     noAudioFound = "No audio files found.\nAdd music to your Music folder and reopen.",
     noSearchResults = { q -> "No results for \"$q\"" },
-    noFavoritesYet = "No favorites yet.\nTap the heart next to any track to add.",
+    noFavoritesYet = "No favorites yet.\nSwipe any track right to favorite.",
     trashEmpty = "Trash is empty.",
     noTracksInFolder = { f -> "No tracks in \"$f\"" },
     noMatchingTracks = "No tracks match the current filters.",
@@ -410,7 +417,7 @@ val PersianStrings = AppStrings(
     scanningLibrary = "در حال اسکن کتابخانه موسیقی...",
     noAudioFound = "آهنگی پیدا نشد.\nفایل صوتی را در پوشه Music قرار دهید.",
     noSearchResults = { q -> "نتیجه‌ای برای «$q» پیدا نشد" },
-    noFavoritesYet = "هنوز آهنگی محبوب نشده.\nروی قلب کنار هر آهنگ بزنید.",
+    noFavoritesYet = "هنوز آهنگی محبوب نشده.\nهر آهنگ را به راست بکشید تا محبوب شود.",
     trashEmpty = "سطل زباله خالی است.",
     noTracksInFolder = { f -> "آهنگی در پوشه «$f» نیست" },
     noMatchingTracks = "آهنگی با فیلترهای این لیست مطابقت ندارد.",
@@ -593,6 +600,13 @@ val PersianStrings = AppStrings(
     movedToPlaylistToast = { c -> "به «$c» منتقل شد" },
     movedCountToPlaylistToast = { n, c -> "$n آهنگ به «$c» منتقل شد" },
     shareDesc = "اشتراک‌گذاری",
+    swipeFavoriteLabel = "محبوب شدن",
+    swipeDislikeLabel = "حذف محبوب",
+    swipeTrashLabel = "سطل زباله",
+    swipeRestoreLabel = "بازگردانی",
+    swipeDeleteForeverLabel = "حذف دائم",
+    likedToast = { t -> "محبوب شد: $t" },
+    dislikedToast = { t -> "از محبوب‌ها حذف شد: $t" },
 )
 
 val TurkishStrings = EnglishStrings.copy(
@@ -686,6 +700,13 @@ val TurkishStrings = EnglishStrings.copy(
     movedToPlaylistToast = { c -> "$c listesine taşındı" },
     movedCountToPlaylistToast = { n, c -> "$n parça $c listesine taşındı" },
     shareDesc = "Paylaş",
+    swipeFavoriteLabel = "Favorile",
+    swipeDislikeLabel = "Beğenme",
+    swipeTrashLabel = "Çöp",
+    swipeRestoreLabel = "Geri yükle",
+    swipeDeleteForeverLabel = "Kalıcı sil",
+    likedToast = { t -> "Favorilere eklendi: $t" },
+    dislikedToast = { t -> "Favorilerden çıkarıldı: $t" },
 )
 
 val ArabicStrings = EnglishStrings.copy(
@@ -769,6 +790,13 @@ val ArabicStrings = EnglishStrings.copy(
     movedToPlaylistToast = { c -> "تم النقل إلى $c" },
     movedCountToPlaylistToast = { n, c -> "تم نقل $n إلى $c" },
     shareDesc = "مشاركة",
+    swipeFavoriteLabel = "تفضيل",
+    swipeDislikeLabel = "إلغاء التفضيل",
+    swipeTrashLabel = "المهملات",
+    swipeRestoreLabel = "استعادة",
+    swipeDeleteForeverLabel = "حذف نهائي",
+    likedToast = { t -> "تمت الإضافة للمفضلة: $t" },
+    dislikedToast = { t -> "تمت الإزالة من المفضلة: $t" },
 )
 
 fun stringsFor(lang: AppLanguage): AppStrings = when (AppLanguage.resolve(lang)) {
