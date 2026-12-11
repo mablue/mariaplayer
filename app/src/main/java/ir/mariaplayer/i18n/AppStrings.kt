@@ -223,6 +223,7 @@ data class AppStrings(
     val swipeDeleteForeverLabel: String = "Delete",
     val likedToast: (String) -> String = { t -> "Added to Favorites: $t" },
     val dislikedToast: (String) -> String = { t -> "Removed from Favorites: $t" },
+    val playlistsHeader: String = "Playlists",
 )
 
 val EnglishStrings = AppStrings(
@@ -607,6 +608,7 @@ val PersianStrings = AppStrings(
     swipeDeleteForeverLabel = "حذف دائم",
     likedToast = { t -> "محبوب شد: $t" },
     dislikedToast = { t -> "از محبوب‌ها حذف شد: $t" },
+    playlistsHeader = "پلی‌لیست‌ها",
 )
 
 val TurkishStrings = EnglishStrings.copy(
@@ -707,6 +709,7 @@ val TurkishStrings = EnglishStrings.copy(
     swipeDeleteForeverLabel = "Kalıcı sil",
     likedToast = { t -> "Favorilere eklendi: $t" },
     dislikedToast = { t -> "Favorilerden çıkarıldı: $t" },
+    playlistsHeader = "Çalma Listeleri",
 )
 
 val ArabicStrings = EnglishStrings.copy(
@@ -797,6 +800,7 @@ val ArabicStrings = EnglishStrings.copy(
     swipeDeleteForeverLabel = "حذف نهائي",
     likedToast = { t -> "تمت الإضافة للمفضلة: $t" },
     dislikedToast = { t -> "تمت الإزالة من المفضلة: $t" },
+    playlistsHeader = "قوائم التشغيل",
 )
 
 fun stringsFor(lang: AppLanguage): AppStrings = when (AppLanguage.resolve(lang)) {

@@ -2,6 +2,7 @@ package ir.mariaplayer.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -9,17 +10,22 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -51,6 +57,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,7 +88,9 @@ import ir.mariaplayer.data.CollectionRepository
 import ir.mariaplayer.data.SortMode
 import ir.mariaplayer.data.Track
 import ir.mariaplayer.i18n.LocalStrings
+import ir.mariaplayer.playback.LocalPlaybackRepository
 import ir.mariaplayer.playback.NowPlayingBar
+import ir.mariaplayer.playback.NowPlayingSidePanel
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -221,7 +230,7 @@ fun LibraryScreen(
         onOpenFolder(null)
     }
 
-    Box(
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
@@ -235,12 +244,19 @@ fun LibraryScreen(
                 )
             ),
     ) {
+        val isLandscape = maxWidth > maxHeight && maxWidth >= 540.dp
+        val repoState = LocalPlaybackRepository.current?.state?.collectAsState()?.value
+        val hasActivePlayer = controller != null && !repoState?.title.isNullOrEmpty()
+        val appBarHeight = if (isLandscape) 52.dp else TopAppBarDefaults.TopAppBarExpandedHeight
+
         Scaffold(
             containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onBackground,
+            contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
                 if (selectionMode) {
                     TopAppBar(
+                        expandedHeight = appBarHeight,
                         colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = Color.Transparent,
                             navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
@@ -331,6 +347,7 @@ fun LibraryScreen(
                     )
                 } else {
                     TopAppBar(
+                        expandedHeight = appBarHeight,
                         colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = Color.Transparent,
                             navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
@@ -649,147 +666,111 @@ fun LibraryScreen(
             },
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                val activeTrack = uiState.activeTrack
-                NowPlayingBar(
-                    controller = controller,
-                    onLyricsClick = onLyricsClick,
-                    onExpand = onNowPlayingExpand,
-                    activeArt = uiState.activeArt,
-                    isFavorite = activeTrack?.id?.let { it in uiState.favorites } == true,
-                    onFavoriteClick = activeTrack?.let { t -> { onActiveTrackFavoriteClick(t) } },
-                    onShareClick = activeTrack?.let { t -> { onShareTracks(listOf(t)) } },
-                    onDeleteClick = activeTrack?.let { t -> { onDeleteRequest(t) } },
-                )
+                if (!isLandscape) {
+                    val activeTrack = uiState.activeTrack
+                    NowPlayingBar(
+                        controller = controller,
+                        onLyricsClick = onLyricsClick,
+                        onExpand = onNowPlayingExpand,
+                        activeArt = uiState.activeArt,
+                        isFavorite = activeTrack?.id?.let { it in uiState.favorites } == true,
+                        onFavoriteClick = activeTrack?.let { t -> { onActiveTrackFavoriteClick(t) } },
+                        onShareClick = activeTrack?.let { t -> { onShareTracks(listOf(t)) } },
+                        onDeleteClick = activeTrack?.let { t -> { onDeleteRequest(t) } },
+                    )
+                }
             },
         ) { inner ->
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .padding(inner)
-                    .widthIn(max = 720.dp)
-                    .align(Alignment.Center),
-            ) {
-                CollectionBar(
-                    collections = uiState.collections,
-                    selectedId = uiState.selectedCollectionId,
-                    onSelect = onSelectCollection,
-                    onAdd = onAddCollection,
-                    onLongPress = onEditCollection,
-                    onManageTabs = onOpenManageTabs,
-                    counts = uiState.collectionCounts,
-                )
-
-                if (isTrashTab && !visible.isNullOrEmpty()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+            val folderChip: @Composable (Boolean) -> Unit = { showLabel ->
+                Surface(
+                    onClick = { onToggleFolderView(!uiState.folderViewEnabled) },
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (uiState.folderViewEnabled) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (uiState.folderViewEnabled) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                        }
+                    ),
+                    modifier = Modifier.testTag("folder_view_toggle"),
+                ) {
+                    Row(
+                        Modifier.padding(
+                            horizontal = if (showLabel) 12.dp else 10.dp,
+                            vertical = 7.dp,
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                        Icon(
+                            painterResource(R.drawable.ic_folder),
+                            contentDescription = s.folderViewToggleDesc,
+                            tint = if (uiState.folderViewEnabled) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(16.dp),
+                        )
+                        if (showLabel) {
                             Text(
-                                s.trashBannerHint,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.weight(1f),
-                                softWrap = true,
+                                text = s.backToFolders,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (uiState.folderViewEnabled) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                             )
-                            TextButton(onClick = onRestoreAll) {
-                                Text(s.restoreAllLabel, fontWeight = FontWeight.SemiBold)
-                            }
-                            TextButton(onClick = { showEmptyTrashDialog = true }) {
-                                Text(
-                                    s.emptyTrashAction,
-                                    color = MaterialTheme.colorScheme.error,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
                         }
                     }
-                } else if (!uiState.scanning && !isTrashTab) {
+                }
+            }
+
+            val trashBannerBlock: @Composable () -> Unit = {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Surface(
-                            onClick = { onToggleFolderView(!uiState.folderViewEnabled) },
-                            shape = RoundedCornerShape(18.dp),
-                            color = if (uiState.folderViewEnabled) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                if (uiState.folderViewEnabled) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                                }
-                            ),
-                            modifier = Modifier.testTag("folder_view_toggle"),
-                        ) {
-                            Row(
-                                Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    painterResource(R.drawable.ic_folder),
-                                    contentDescription = s.folderViewToggleDesc,
-                                    tint = if (uiState.folderViewEnabled) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = s.backToFolders,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (uiState.folderViewEnabled) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                )
-                            }
+                        Text(
+                            s.trashBannerHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f),
+                            softWrap = true,
+                        )
+                        TextButton(onClick = onRestoreAll) {
+                            Text(s.restoreAllLabel, fontWeight = FontWeight.SemiBold)
                         }
-
-                        if (!visible.isNullOrEmpty() && !(uiState.folderViewEnabled && uiState.openFolderName == null)) {
-                            FilledTonalButton(
-                                onClick = onPlayAllVisible,
-                                shape = RoundedCornerShape(18.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                modifier = Modifier.height(34.dp),
-                            ) {
-                                Icon(
-                                    painterResource(R.drawable.ic_play_arrow),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    s.folderPlayAll,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
+                        TextButton(onClick = { showEmptyTrashDialog = true }) {
+                            Text(
+                                s.emptyTrashAction,
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                     }
                 }
+            }
 
-                Box(Modifier.fillMaxWidth().weight(1f)) {
+            val listContentBlock: @Composable (Modifier) -> Unit = { listContainerModifier ->
+                Box(listContainerModifier.fillMaxWidth()) {
                     when {
                         uiState.scanning -> ScanningStateView(s.scanningLibrary)
                         uiState.folderViewEnabled && uiState.openFolderName == null -> {
@@ -823,9 +804,32 @@ fun LibraryScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     items(folders, key = { it.name }) { folder ->
+                                        val activeTrack = uiState.activeTrack
+                                        val isActiveFolder = activeTrack != null &&
+                                            activeTrack.folder.isNotEmpty() &&
+                                            activeTrack.folder == folder.name
+                                        val folderIsPlaying = isActiveFolder && uiState.playback.isPlaying
+                                        val folderBg by animateColorAsState(
+                                            targetValue = if (isActiveFolder) {
+                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f)
+                                            },
+                                            label = "folderCardBg",
+                                        )
+                                        val folderBorder by animateColorAsState(
+                                            targetValue = if (isActiveFolder) {
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                                            } else {
+                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                            },
+                                            label = "folderCardBorder",
+                                        )
                                         GlassCard(
                                             onClick = { onOpenFolder(folder.name) },
-                                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f),
+                                            containerColor = folderBg,
+                                            borderColor = folderBorder,
+                                            borderWidth = if (isActiveFolder) 1.6.dp else 1.dp,
                                             modifier = Modifier.testTag("folder_row_${folder.name}"),
                                         ) {
                                             Row(
@@ -835,42 +839,121 @@ fun LibraryScreen(
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 Box(
-                                                    Modifier
-                                                        .size(46.dp)
-                                                        .clip(MaterialTheme.shapes.medium)
-                                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                                    Modifier.size(48.dp),
                                                     contentAlignment = Alignment.Center,
                                                 ) {
-                                                    Icon(
-                                                        painterResource(R.drawable.ic_folder),
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                        modifier = Modifier.size(22.dp),
-                                                    )
+                                                    Box(
+                                                        Modifier
+                                                            .size(46.dp)
+                                                            .clip(MaterialTheme.shapes.medium)
+                                                            .background(
+                                                                if (isActiveFolder) {
+                                                                    MaterialTheme.colorScheme.primary
+                                                                } else {
+                                                                    MaterialTheme.colorScheme.primaryContainer
+                                                                }
+                                                            ),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Icon(
+                                                            painterResource(R.drawable.ic_folder),
+                                                            contentDescription = null,
+                                                            tint = if (isActiveFolder) {
+                                                                MaterialTheme.colorScheme.onPrimary
+                                                            } else {
+                                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                                            },
+                                                            modifier = Modifier.size(22.dp),
+                                                        )
+                                                    }
+                                                    if (isActiveFolder) {
+                                                        Box(
+                                                            Modifier
+                                                                .align(Alignment.BottomEnd)
+                                                                .size(20.dp)
+                                                                .clip(CircleShape)
+                                                                .background(MaterialTheme.colorScheme.tertiary)
+                                                                .border(
+                                                                    1.5.dp,
+                                                                    MaterialTheme.colorScheme.surface,
+                                                                    CircleShape,
+                                                                ),
+                                                            contentAlignment = Alignment.Center,
+                                                        ) {
+                                                            Icon(
+                                                                painterResource(
+                                                                    if (folderIsPlaying) R.drawable.ic_pause
+                                                                    else R.drawable.ic_play_arrow
+                                                                ),
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.onTertiary,
+                                                                modifier = Modifier.size(12.dp),
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                                 Spacer(Modifier.width(12.dp))
                                                 Column(Modifier.weight(1f)) {
                                                     Text(
                                                         folder.name,
                                                         style = MaterialTheme.typography.titleSmall,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = if (isActiveFolder) FontWeight.Bold else FontWeight.SemiBold,
+                                                        color = if (isActiveFolder) {
+                                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurface
+                                                        },
                                                         softWrap = true,
                                                     )
                                                     Spacer(Modifier.height(2.dp))
                                                     Text(
                                                         "${s.tracksUnit(folder.trackCount)} · ${formatDuration(folder.totalDurationMs)}",
                                                         style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        maxLines = 1,
+                                                        color = if (isActiveFolder) {
+                                                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.80f)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        },
+                                                        softWrap = true,
+                                                    )
+                                                    if (isActiveFolder && activeTrack != null) {
+                                                        Spacer(Modifier.height(3.dp))
+                                                        Text(
+                                                            "♪ ${activeTrack.title}",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                            softWrap = true,
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(Modifier.width(8.dp))
+                                                if (isActiveFolder) {
+                                                    Box(
+                                                        Modifier
+                                                            .size(34.dp)
+                                                            .clip(CircleShape)
+                                                            .background(MaterialTheme.colorScheme.primary),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Icon(
+                                                            painterResource(
+                                                                if (folderIsPlaying) R.drawable.ic_pause
+                                                                else R.drawable.ic_play_arrow
+                                                            ),
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    }
+                                                } else {
+                                                    Icon(
+                                                        painterResource(R.drawable.ic_play_arrow),
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(20.dp),
                                                     )
                                                 }
-                                                Icon(
-                                                    painterResource(R.drawable.ic_play_arrow),
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(20.dp),
-                                                )
                                             }
                                         }
                                     }
@@ -1110,6 +1193,189 @@ fun LibraryScreen(
                             }
                         }
                     }
+                }
+            }
+
+            if (isLandscape) {
+                Row(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(inner),
+                ) {
+                    if (hasActivePlayer) {
+                        Column(Modifier.weight(1.35f).fillMaxHeight()) {
+                            CollectionBar(
+                                collections = uiState.collections,
+                                selectedId = uiState.selectedCollectionId,
+                                onSelect = onSelectCollection,
+                                onAdd = onAddCollection,
+                                onLongPress = onEditCollection,
+                                onManageTabs = onOpenManageTabs,
+                                counts = uiState.collectionCounts,
+                                trailingContent = if (!uiState.scanning && !isTrashTab) {
+                                    {
+                                        Spacer(Modifier.width(4.dp))
+                                        folderChip(true)
+                                        if (!visible.isNullOrEmpty() && !(uiState.folderViewEnabled && uiState.openFolderName == null)) {
+                                            Spacer(Modifier.width(4.dp))
+                                            IconButton(
+                                                onClick = onPlayAllVisible,
+                                                modifier = Modifier.minimumInteractiveComponentSize(),
+                                            ) {
+                                                Icon(
+                                                    painterResource(R.drawable.ic_play_arrow),
+                                                    contentDescription = s.folderPlayAll,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(21.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else null,
+                            )
+                            if (isTrashTab && !visible.isNullOrEmpty()) {
+                                trashBannerBlock()
+                            }
+                            listContentBlock(Modifier.weight(1f))
+                        }
+
+                        Box(
+                            Modifier
+                                .fillMaxHeight()
+                                .width(1.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                        )
+
+                        val activeTrack = uiState.activeTrack
+                        NowPlayingSidePanel(
+                            controller = controller,
+                            onLyricsClick = onLyricsClick,
+                            onExpand = onNowPlayingExpand,
+                            activeArt = uiState.activeArt,
+                            isFavorite = activeTrack?.id?.let { it in uiState.favorites } == true,
+                            onFavoriteClick = activeTrack?.let { t -> { onActiveTrackFavoriteClick(t) } },
+                            onShareClick = activeTrack?.let { t -> { onShareTracks(listOf(t)) } },
+                            onDeleteClick = activeTrack?.let { t -> { onDeleteRequest(t) } },
+                            modifier = Modifier.weight(0.90f).fillMaxHeight(),
+                        )
+                    } else {
+                        CollectionSidePanel(
+                            collections = uiState.collections,
+                            selectedId = uiState.selectedCollectionId,
+                            onSelect = onSelectCollection,
+                            onAdd = onAddCollection,
+                            onLongPress = onEditCollection,
+                            onManageTabs = onOpenManageTabs,
+                            counts = uiState.collectionCounts,
+                            headerExtra = if (!uiState.scanning && !isTrashTab) {
+                                {
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        folderChip(true)
+                                        if (!visible.isNullOrEmpty() && !(uiState.folderViewEnabled && uiState.openFolderName == null)) {
+                                            FilledTonalButton(
+                                                onClick = onPlayAllVisible,
+                                                shape = RoundedCornerShape(18.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                modifier = Modifier.height(34.dp),
+                                            ) {
+                                                Icon(
+                                                    painterResource(R.drawable.ic_play_arrow),
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(15.dp),
+                                                )
+                                                Spacer(Modifier.width(3.dp))
+                                                Text(
+                                                    s.folderPlayAll,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else null,
+                            modifier = Modifier
+                                .weight(0.66f)
+                                .widthIn(min = 190.dp, max = 260.dp)
+                                .fillMaxHeight(),
+                        )
+
+                        Box(
+                            Modifier
+                                .fillMaxHeight()
+                                .width(1.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                        )
+
+                        Column(Modifier.weight(1.34f).fillMaxHeight()) {
+                            if (isTrashTab && !visible.isNullOrEmpty()) {
+                                trashBannerBlock()
+                            }
+                            listContentBlock(Modifier.weight(1f))
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(inner)
+                        .widthIn(max = 720.dp)
+                        .align(Alignment.Center),
+                ) {
+                    CollectionBar(
+                        collections = uiState.collections,
+                        selectedId = uiState.selectedCollectionId,
+                        onSelect = onSelectCollection,
+                        onAdd = onAddCollection,
+                        onLongPress = onEditCollection,
+                        onManageTabs = onOpenManageTabs,
+                        counts = uiState.collectionCounts,
+                    )
+
+                    if (isTrashTab && !visible.isNullOrEmpty()) {
+                        trashBannerBlock()
+                    } else if (!uiState.scanning && !isTrashTab) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            folderChip(true)
+
+                            if (!visible.isNullOrEmpty() && !(uiState.folderViewEnabled && uiState.openFolderName == null)) {
+                                FilledTonalButton(
+                                    onClick = onPlayAllVisible,
+                                    shape = RoundedCornerShape(18.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    modifier = Modifier.height(34.dp),
+                                ) {
+                                    Icon(
+                                        painterResource(R.drawable.ic_play_arrow),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        s.folderPlayAll,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    listContentBlock(Modifier.weight(1f))
                 }
             }
         }

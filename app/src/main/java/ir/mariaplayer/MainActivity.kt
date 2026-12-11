@@ -177,6 +177,7 @@ private fun AppRoot(
     val libraryListState = rememberLazyListState()
     val folderListState = rememberLazyListState()
     var lastAutoScrolledTid by remember { mutableStateOf<Long?>(null) }
+    var lastAutoScrolledFolder by remember { mutableStateOf<String?>(null) }
     var initialPlaybackSeedHandled by remember { mutableStateOf(false) }
     var showSelfTest by rememberSaveable { mutableStateOf(false) }
     var pendingTrackForPlaylist by remember { mutableStateOf<Track?>(null) }
@@ -385,6 +386,10 @@ private fun AppRoot(
         }
         if (!uiState.playback.isPlaying || hasSavedPos) {
             lastAutoScrolledTid = tid
+            val activeFld = uiState.activeTrack?.folder
+            if (!activeFld.isNullOrEmpty()) {
+                lastAutoScrolledFolder = activeFld
+            }
         }
     }
 
@@ -447,6 +452,52 @@ private fun AppRoot(
 
         // Only mark tid as scrolled after the scroll finishes without cancellation
         lastAutoScrolledTid = tid
+    }
+
+    val activeFolderName = uiState.activeTrack?.folder?.takeIf { it.isNotEmpty() }
+    val activeFolderIndex = remember(uiState.folderItems, activeFolderName) {
+        if (activeFolderName == null) -1
+        else uiState.folderItems.indexOfFirst { it.name == activeFolderName }
+    }
+
+    LaunchedEffect(
+        uiState.navRestored,
+        uiState.activeScreen,
+        activeFolderName,
+        activeFolderIndex,
+        currentFolderScrollKey,
+        folderRestoredKey,
+        showingFolderList,
+    ) {
+        if (!uiState.navRestored) return@LaunchedEffect
+        if (uiState.activeScreen != SavedNavState.SCREEN_LIBRARY) return@LaunchedEffect
+        if (!showingFolderList) return@LaunchedEffect
+        if (folderRestoredKey != currentFolderScrollKey) return@LaunchedEffect
+        val fld = activeFolderName ?: return@LaunchedEffect
+        if (lastAutoScrolledFolder == fld) return@LaunchedEffect
+        val idx = activeFolderIndex
+        if (idx < 0) return@LaunchedEffect
+
+        snapshotFlow {
+            folderListState.layoutInfo.totalItemsCount > idx &&
+                folderListState.layoutInfo.visibleItemsInfo.isNotEmpty()
+        }.first { it }
+
+        val info = folderListState.layoutInfo
+        val item = info.visibleItemsInfo.find { it.index == idx }
+        if (item == null) {
+            folderListState.animateScrollToItem(idx)
+        } else {
+            val top = info.viewportStartOffset
+            val bottom = info.viewportEndOffset
+            if (item.offset < top) {
+                folderListState.animateScrollToItem(idx)
+            } else if (item.offset + item.size > bottom) {
+                val targetOff = -(bottom - top - item.size).coerceAtLeast(0)
+                folderListState.animateScrollToItem(idx, targetOff)
+            }
+        }
+        lastAutoScrolledFolder = fld
     }
 
     // Guard against stale restored player/lyrics screen if library has no resumable track

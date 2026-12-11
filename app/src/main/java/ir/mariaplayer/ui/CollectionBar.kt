@@ -63,13 +63,14 @@ fun CollectionBar(
     onManageTabs: () -> Unit,
     modifier: Modifier = Modifier,
     counts: Map<String, Int> = emptyMap(),
+    trailingContent: (@Composable () -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 8.dp, end = 4.dp),
+                .padding(start = 8.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             LazyRow(
@@ -166,11 +167,149 @@ fun CollectionBar(
                     modifier = Modifier.size(19.dp),
                 )
             }
+            trailingContent?.invoke()
         }
         HorizontalDivider(
             thickness = 1.dp,
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
         )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun CollectionSidePanel(
+    collections: List<Collection>,
+    selectedId: String?,
+    onSelect: (Collection) -> Unit,
+    onAdd: () -> Unit,
+    onLongPress: (Collection) -> Unit,
+    onManageTabs: () -> Unit,
+    modifier: Modifier = Modifier,
+    counts: Map<String, Int> = emptyMap(),
+    headerExtra: (@Composable () -> Unit)? = null,
+) {
+    val strings = LocalStrings.current
+    Column(
+        modifier = modifier
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = strings.playlistsHeader,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            IconButton(
+                onClick = onAdd,
+                modifier = Modifier.minimumInteractiveComponentSize(),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_add),
+                    contentDescription = strings.newSmartListTitle,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            IconButton(
+                onClick = onManageTabs,
+                modifier = Modifier.minimumInteractiveComponentSize(),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_edit),
+                    contentDescription = strings.manageTabsTitle,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        headerExtra?.invoke()
+
+        Spacer(Modifier.height(4.dp))
+
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(bottom = 12.dp),
+        ) {
+            items(collections, key = { it.id }) { c ->
+                val selected = c.id == selectedId
+                val count = counts[c.id]
+                val bg by animateColorAsState(
+                    targetValue = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f)
+                    },
+                    animationSpec = tween(180),
+                    label = "sidePlaylistBg",
+                )
+                val fg by animateColorAsState(
+                    targetValue = if (selected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    animationSpec = tween(180),
+                    label = "sidePlaylistFg",
+                )
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = bg,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .combinedClickable(
+                            onClick = { onSelect(c) },
+                            onLongClick = { onLongPress(c) },
+                        ),
+                ) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = c.displayLabel(strings),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = fg,
+                            softWrap = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (count != null && count > 0) {
+                            Spacer(Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                            ) {
+                                Text(
+                                    text = count.toString(),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = fg,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

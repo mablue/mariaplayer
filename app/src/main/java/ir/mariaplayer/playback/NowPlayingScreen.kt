@@ -9,10 +9,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -61,6 +64,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -147,7 +151,7 @@ fun NowPlayingScreen(
         contentColor = onBg,
         modifier = Modifier.fillMaxSize(),
     ) {
-        Box(
+        BoxWithConstraints(
             Modifier
                 .fillMaxSize()
                 .background(
@@ -160,18 +164,11 @@ fun NowPlayingScreen(
                     )
                 ),
         ) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .systemBarsPadding()
-                    .widthIn(max = 560.dp)
-                    .align(Alignment.Center)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
+            val isLandscape = maxWidth > maxHeight && maxWidth >= 540.dp
+
+            val headerBar: @Composable (Modifier) -> Unit = { barMod ->
                 Row(
-                    Modifier
+                    barMod
                         .fillMaxWidth()
                         .pointerInput(onClose) {
                             detectVerticalDragGestures(
@@ -252,94 +249,51 @@ fun NowPlayingScreen(
                         }
                     }
                 }
+            }
 
-                Spacer(Modifier.height(10.dp))
-
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxWidth(),
+            val artworkCard: @Composable (Modifier) -> Unit = { cardMod ->
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shadowElevation = 14.dp,
+                    modifier = cardMod,
                 ) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth(0.80f)
-                            .widthIn(max = 310.dp)
-                            .aspectRatio(1f)
-                            .background(
-                                Brush.radialGradient(
-                                    listOf(
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-                                        Color.Transparent,
-                                    )
-                                )
+                    Box(contentAlignment = Alignment.Center) {
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop,
                             )
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(28.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        shadowElevation = 14.dp,
-                        modifier = Modifier
-                            .fillMaxWidth(0.72f)
-                            .widthIn(max = 276.dp)
-                            .aspectRatio(1f),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (bmp != null) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = null,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop,
-                                )
-                            } else {
-                                Box(
-                                    Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.linearGradient(
-                                                listOf(
-                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.82f),
-                                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.74f),
-                                                )
+                        } else {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.82f),
+                                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.74f),
                                             )
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        state.title.take(1).uppercase().ifBlank { "♪" },
-                                        fontSize = 68.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White,
-                                    )
-                                }
+                                        )
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    state.title.take(1).uppercase().ifBlank { "♪" },
+                                    fontSize = if (isLandscape) 52.sp else 68.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                )
                             }
                         }
                     }
                 }
+            }
 
-                Spacer(Modifier.height(18.dp))
-
-                Text(
-                    state.title.ifBlank { "—" },
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    softWrap = true,
-                    textAlign = TextAlign.Center,
-                    color = onBg,
-                )
-                if (state.artist.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        state.artist,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = onMuted,
-                        softWrap = true,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-
-                Spacer(Modifier.height(14.dp))
-
+            val controlsColumn: @Composable (Boolean) -> Unit = { compact ->
                 SeekBarWithMarkers(
                     positionMs = state.positionMs,
                     durationMs = state.durationMs,
@@ -381,9 +335,8 @@ fun NowPlayingScreen(
                         )
                     }
 
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
 
-                    // Primary 5-button transport row: fits comfortably without crowding on any screen width
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -400,12 +353,12 @@ fun NowPlayingScreen(
                                 painterResource(R.drawable.ic_skip_previous),
                                 contentDescription = "Previous track",
                                 tint = onBg.copy(alpha = if (state.hasPrev) 1f else 0.3f),
-                                modifier = Modifier.size(30.dp),
+                                modifier = Modifier.size(if (compact) 26.dp else 30.dp),
                             )
                         }
                         SeekStepButton(
                             seconds = -15,
-                            sizeDp = 50.dp,
+                            sizeDp = if (compact) 44.dp else 50.dp,
                             onClick = { repo.seekRelative(-15_000L) },
                             contentDescription = "Rewind 15 seconds",
                             modifier = Modifier.testTag("now_playing_rew15"),
@@ -417,7 +370,7 @@ fun NowPlayingScreen(
                             shadowElevation = 8.dp,
                             onClick = { repo.togglePlayPause() },
                             modifier = Modifier
-                                .size(68.dp)
+                                .size(if (compact) 56.dp else 68.dp)
                                 .testTag("now_playing_play_pause"),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -428,14 +381,14 @@ fun NowPlayingScreen(
                                     ),
                                     contentDescription = if (state.isPlaying) "Pause" else "Play",
                                     tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(36.dp),
+                                    modifier = Modifier.size(if (compact) 30.dp else 36.dp),
                                 )
                             }
                         }
 
                         SeekStepButton(
                             seconds = 30,
-                            sizeDp = 50.dp,
+                            sizeDp = if (compact) 44.dp else 50.dp,
                             onClick = { repo.seekRelative(30_000L) },
                             contentDescription = "Forward 30 seconds",
                             modifier = Modifier.testTag("now_playing_fwd30"),
@@ -451,14 +404,13 @@ fun NowPlayingScreen(
                                 painterResource(R.drawable.ic_skip_next),
                                 contentDescription = "Next track",
                                 tint = onBg.copy(alpha = if (state.hasNext) 1f else 0.3f),
-                                modifier = Modifier.size(30.dp),
+                                modifier = Modifier.size(if (compact) 26.dp else 30.dp),
                             )
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
 
-                    // Playback Mode Row (Shuffle + Repeat) cleanly separated from transport
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
@@ -493,9 +445,8 @@ fun NowPlayingScreen(
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
 
-                // Non-scrolling 2x3 action grid: every tool visible at a glance with icon + label
                 Column(
                     Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -508,6 +459,7 @@ fun NowPlayingScreen(
                             iconRes = R.drawable.ic_lyrics,
                             label = s.lyricsButton,
                             active = false,
+                            compact = compact,
                             onClick = onLyricsClick,
                             modifier = Modifier.weight(1f).testTag("now_playing_lyrics"),
                         )
@@ -518,6 +470,7 @@ fun NowPlayingScreen(
                                 iconRes = R.drawable.ic_speed,
                                 label = s.speedLabel(speedStr),
                                 active = kotlin.math.abs(state.playbackSpeed - 1.0f) > 0.02f,
+                                compact = compact,
                                 onClick = { speedMenuOpen = true },
                                 modifier = Modifier.fillMaxWidth().testTag("now_playing_speed"),
                             )
@@ -551,6 +504,7 @@ fun NowPlayingScreen(
                                 iconRes = R.drawable.ic_sleep_timer,
                                 label = sleepLabel,
                                 active = sleepActive,
+                                compact = compact,
                                 onClick = { sleepMenuOpen = true },
                                 modifier = Modifier.fillMaxWidth().testTag("now_playing_sleep"),
                             )
@@ -589,6 +543,7 @@ fun NowPlayingScreen(
                                 else -> s.abLoopButton
                             },
                             active = abActive,
+                            compact = compact,
                             onClick = { repo.toggleAbLoopPoint() },
                             modifier = Modifier.weight(1f).testTag("now_playing_ab"),
                         )
@@ -599,6 +554,7 @@ fun NowPlayingScreen(
                             else "${s.bookmarksButton} (${bookmarks.size})",
                             active = bookmarks.isNotEmpty(),
                             enabled = currentTrack != null,
+                            compact = compact,
                             onClick = { bookmarkDialogOpen = true },
                             modifier = Modifier.weight(1f).testTag("now_playing_bookmarks"),
                         )
@@ -609,13 +565,166 @@ fun NowPlayingScreen(
                             active = false,
                             destructive = true,
                             enabled = currentTrack != null,
+                            compact = compact,
                             onClick = { currentTrack?.let(onDeleteRequest) },
                             modifier = Modifier.weight(1f).testTag("now_playing_trash_tile"),
                         )
                     }
                 }
+            }
 
-                Spacer(Modifier.height(12.dp))
+            if (isLandscape) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .systemBarsPadding()
+                        .displayCutoutPadding()
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                ) {
+                    headerBar(Modifier)
+
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(top = 2.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BoxWithConstraints(
+                            Modifier
+                                .weight(0.86f)
+                                .fillMaxHeight(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val artSize = min(
+                                maxWidth * 0.78f,
+                                (maxHeight - 82.dp).coerceAtLeast(100.dp),
+                            ).coerceAtMost(230.dp)
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState()),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Box(
+                                        Modifier
+                                            .size(artSize + 24.dp)
+                                            .background(
+                                                Brush.radialGradient(
+                                                    listOf(
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                                        Color.Transparent,
+                                                    )
+                                                )
+                                            )
+                                    )
+                                    artworkCard(Modifier.size(artSize))
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    state.title.ifBlank { "—" },
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    softWrap = true,
+                                    textAlign = TextAlign.Center,
+                                    color = onBg,
+                                )
+                                if (state.artist.isNotBlank()) {
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        state.artist,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = onMuted,
+                                        softWrap = true,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(
+                            Modifier
+                                .weight(1.14f)
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            controlsColumn(true)
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .systemBarsPadding()
+                        .widthIn(max = 560.dp)
+                        .align(Alignment.Center)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    headerBar(Modifier)
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(0.80f)
+                                .widthIn(max = 310.dp)
+                                .aspectRatio(1f)
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                            Color.Transparent,
+                                        )
+                                    )
+                                )
+                        )
+                        artworkCard(
+                            Modifier
+                                .fillMaxWidth(0.72f)
+                                .widthIn(max = 276.dp)
+                                .aspectRatio(1f)
+                        )
+                    }
+
+                    Spacer(Modifier.height(18.dp))
+
+                    Text(
+                        state.title.ifBlank { "—" },
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        softWrap = true,
+                        textAlign = TextAlign.Center,
+                        color = onBg,
+                    )
+                    if (state.artist.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            state.artist,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = onMuted,
+                            softWrap = true,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    controlsColumn(false)
+
+                    Spacer(Modifier.height(12.dp))
+                }
             }
         }
     }
@@ -673,6 +782,7 @@ private fun PlayerActionTile(
     modifier: Modifier = Modifier,
     destructive: Boolean = false,
     enabled: Boolean = true,
+    compact: Boolean = false,
 ) {
     val container = when {
         active -> MaterialTheme.colorScheme.primaryContainer
@@ -699,10 +809,13 @@ private fun PlayerActionTile(
         enabled = enabled,
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .heightIn(min = 58.dp),
+            .heightIn(min = if (compact) 48.dp else 58.dp),
     ) {
         Column(
-            Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+            Modifier.padding(
+                horizontal = 6.dp,
+                vertical = if (compact) 5.dp else 8.dp,
+            ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {

@@ -156,7 +156,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
                     OutlinedButton(onClick = {
                         openStore(
                             "bazaar://details?id=ir.mariaplayer",
-                            "https://cafebazaar.ir/app/ir.mariaplayer",
+                            "http://cafebazaar.ir/app/?id=ir.mariaplayer&ref=share",
                         )
                     }) { Text(strings.aboutBazaarLabel) }
                     OutlinedButton(onClick = {

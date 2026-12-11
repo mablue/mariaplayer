@@ -23,8 +23,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -439,6 +441,327 @@ fun NowPlayingBar(
                                 .weight(1f)
                                 .minimumInteractiveComponentSize()
                                 .testTag("mini_trash"),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_delete),
+                                contentDescription = strings.trashButton,
+                                tint = MaterialTheme.colorScheme.error.copy(alpha = 0.88f),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun NowPlayingSidePanel(
+    controller: MediaController?,
+    onLyricsClick: () -> Unit = {},
+    onExpand: (() -> Unit)? = null,
+    activeArt: Bitmap? = null,
+    isFavorite: Boolean = false,
+    onFavoriteClick: (() -> Unit)? = null,
+    onShareClick: (() -> Unit)? = null,
+    onDeleteClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    if (controller == null) return
+    val repository = LocalPlaybackRepository.current ?: return
+    val state by repository.state.collectAsState()
+    if (state.title.isEmpty()) return
+    val strings = LocalStrings.current
+
+    val fallbackArt by produceState<Bitmap?>(
+        initialValue = null,
+        key1 = state.trackId,
+    ) {
+        value = null
+        val id = state.trackId ?: return@produceState
+        value = AlbumArtCache.peek(id)
+    }
+    val art = activeArt ?: fallbackArt
+
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    var swipeDeltaX by remember { mutableFloatStateOf(0f) }
+
+    val shownPositionMs: Long =
+        if (dragging && state.durationMs > 0)
+            (dragFraction * state.durationMs).toLong()
+        else state.positionMs
+
+    Box(
+        modifier = modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.97f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            tonalElevation = 6.dp,
+            shadowElevation = 4.dp,
+            border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.34f),
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(state.trackId) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { swipeDeltaX = 0f },
+                        onHorizontalDrag = { _, dragAmount -> swipeDeltaX += dragAmount },
+                        onDragEnd = {
+                            if (swipeDeltaX > 110f && state.hasPrev) repository.skipPrevious()
+                            else if (swipeDeltaX < -110f && state.hasNext) repository.skipNext()
+                            swipeDeltaX = 0f
+                        },
+                        onDragCancel = { swipeDeltaX = 0f },
+                    )
+                },
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.11f),
+                                Color.Transparent,
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.06f),
+                            )
+                        )
+                    )
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = onExpand != null) { onExpand?.invoke() },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (art != null) {
+                            Image(
+                                bitmap = art.asImageBitmap(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_playlist),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .padding(horizontal = 10.dp),
+                    ) {
+                        Text(
+                            state.title,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            softWrap = true,
+                        )
+                        if (state.artist.isNotEmpty()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                state.artist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                softWrap = true,
+                            )
+                        }
+                    }
+
+                    if (onExpand != null) {
+                        IconButton(
+                            onClick = onExpand,
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_arrow_up),
+                                contentDescription = "Open player",
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Column(Modifier.fillMaxWidth()) {
+                        SeekPill(
+                            positionMs = state.positionMs,
+                            durationMs = state.durationMs,
+                            dragging = dragging,
+                            dragFraction = dragFraction,
+                            onDragStart = { f -> dragging = true; dragFraction = f },
+                            onDrag = { f -> dragFraction = f },
+                            onDragEnd = {
+                                if (state.durationMs > 0) {
+                                    repository.seekTo((dragFraction * state.durationMs).toLong())
+                                }
+                                dragging = false
+                            },
+                            onTap = { ms -> if (state.durationMs > 0) repository.seekTo(ms) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                formatTime(shownPositionMs),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                formatTime(state.durationMs),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = { repository.skipPrevious() },
+                            enabled = state.hasPrev,
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("side_prev"),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_skip_previous),
+                                contentDescription = "Previous track",
+                                tint = MaterialTheme.colorScheme.onSurface.copy(
+                                    alpha = if (state.hasPrev) 0.92f else 0.32f
+                                ),
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        SeekStepButton(
+                            seconds = -15,
+                            compact = false,
+                            sizeDp = 38.dp,
+                            onClick = { repository.seekRelative(-15_000L) },
+                            contentDescription = "Rewind 15 seconds",
+                            modifier = Modifier.testTag("side_rew15"),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                                .clickable { repository.togglePlayPause() }
+                                .testTag("side_play_pause"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(
+                                    if (state.isPlaying) R.drawable.ic_pause
+                                    else R.drawable.ic_play_arrow
+                                ),
+                                contentDescription = if (state.isPlaying) "Pause" else "Play",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(25.dp),
+                            )
+                        }
+                        SeekStepButton(
+                            seconds = 30,
+                            compact = false,
+                            sizeDp = 38.dp,
+                            onClick = { repository.seekRelative(30_000L) },
+                            contentDescription = "Forward 30 seconds",
+                            modifier = Modifier.testTag("side_fwd30"),
+                        )
+                        IconButton(
+                            onClick = { repository.skipNext() },
+                            enabled = state.hasNext,
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("side_next"),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_skip_next),
+                                contentDescription = "Next track",
+                                tint = MaterialTheme.colorScheme.onSurface.copy(
+                                    alpha = if (state.hasNext) 0.92f else 0.32f
+                                ),
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = onLyricsClick,
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("side_lyrics"),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_lyrics),
+                                contentDescription = "Lyrics",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { onFavoriteClick?.invoke() },
+                            enabled = onFavoriteClick != null,
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("side_favorite"),
+                        ) {
+                            Icon(
+                                painter = painterResource(
+                                    if (isFavorite) R.drawable.ic_favorite_filled
+                                    else R.drawable.ic_favorite_border
+                                ),
+                                contentDescription = strings.moveToPlaylistTitle,
+                                tint = if (isFavorite) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { onShareClick?.invoke() },
+                            enabled = onShareClick != null,
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("side_share"),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_share),
+                                contentDescription = strings.shareDesc,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { onDeleteClick?.invoke() },
+                            enabled = onDeleteClick != null,
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("side_trash"),
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_delete),

@@ -1,14 +1,26 @@
 package ir.mariaplayer.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,12 +30,14 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -58,6 +72,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -74,9 +89,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -86,6 +104,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import ir.mariaplayer.R
@@ -106,6 +127,7 @@ import ir.mariaplayer.playback.SeekBarWithMarkers
 import ir.mariaplayer.playback.SeekStepButton
 import ir.mariaplayer.playback.formatClockTime
 import ir.mariaplayer.translate.OnlineTranslator
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.net.URLEncoder
 import java.util.Locale
@@ -303,13 +325,18 @@ fun LyricsDisplayScreen(
         )
     }
 
+    val bg = MaterialTheme.colorScheme.background
     val onBg = MaterialTheme.colorScheme.onBackground
     val onMuted = MaterialTheme.colorScheme.onSurfaceVariant
+    val isLyricsView = state is DispState.Synced || state is DispState.Plain
+    var chromeVisible by remember(mediaId) { mutableStateOf(true) }
+    var chromeInteractionTick by remember { mutableIntStateOf(0) }
+    var controlsMenuOpen by remember { mutableStateOf(false) }
 
-    Box(
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(bg)
             .background(
                 Brush.verticalGradient(
                     listOf(
@@ -320,9 +347,61 @@ fun LyricsDisplayScreen(
                 )
             ),
     ) {
-        Column(Modifier.fillMaxSize().systemBarsPadding()) {
+        val isLandscape = maxWidth > maxHeight
+
+        LaunchedEffect(
+            isLyricsView,
+            chromeVisible,
+            chromeInteractionTick,
+            isLandscape,
+            settingsOpen,
+            bookmarkDialogOpen,
+            controlsMenuOpen,
+        ) {
+            if (!isLyricsView) {
+                chromeVisible = true
+                return@LaunchedEffect
+            }
+            if (settingsOpen || bookmarkDialogOpen || controlsMenuOpen) {
+                chromeVisible = true
+                return@LaunchedEffect
+            }
+            if (chromeVisible) {
+                delay(if (isLandscape) 2400L else 3600L)
+                chromeVisible = false
+            }
+        }
+
+        val view = LocalView.current
+        val immersiveHidden = isLyricsView && !chromeVisible
+        DisposableEffect(immersiveHidden, view) {
+            val window = context.findActivity()?.window
+            val insetsController = window?.let { WindowCompat.getInsetsController(it, view) }
+            if (immersiveHidden && insetsController != null) {
+                insetsController.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                insetsController.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                insetsController?.show(WindowInsetsCompat.Type.systemBars())
+            }
+            onDispose {
+                insetsController?.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+
+        val topBarBlock: @Composable (Modifier) -> Unit = { barMod ->
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                barMod
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(PointerEventPass.Initial)
+                                chromeInteractionTick++
+                            }
+                        }
+                    }
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val isSubBack = (editingFrom != null && state is DispState.Editing) ||
@@ -435,8 +514,10 @@ fun LyricsDisplayScreen(
                     )
                 }
             }
+        }
 
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+        val lyricsContentBlock: @Composable (Modifier) -> Unit = { contentMod ->
+            Box(contentMod.fillMaxWidth()) {
                 when (val s = state) {
                     DispState.Editing -> EditForm(
                         editTitle = editTitle,
@@ -490,12 +571,30 @@ fun LyricsDisplayScreen(
                         translations = translations,
                         positionMs = positionMs,
                         prefs = prefs,
-                        onSeek = { ms -> controller?.seekTo(ms) },
+                        isLandscape = isLandscape,
+                        chromeVisible = chromeVisible,
+                        onRevealChrome = {
+                            chromeVisible = true
+                            chromeInteractionTick++
+                        },
+                        onToggleChrome = {
+                            chromeVisible = !chromeVisible
+                            chromeInteractionTick++
+                        },
+                        onSeek = { ms ->
+                            controller?.seekTo(ms)
+                            chromeInteractionTick++
+                        },
                     )
                     is DispState.Plain -> PlainBody(
                         text = s.text,
                         translations = translations,
                         prefs = prefs,
+                        isLandscape = isLandscape,
+                        onToggleChrome = {
+                            chromeVisible = !chromeVisible
+                            chromeInteractionTick++
+                        },
                     )
                     DispState.NotFound -> NotFoundBody(
                         onEdit = { state = DispState.Editing },
@@ -533,14 +632,19 @@ fun LyricsDisplayScreen(
                     )
                 }
 
-                if (prefs.showTranslation && (state is DispState.Synced || state is DispState.Plain)) {
+                if (prefs.showTranslation && isLyricsView) {
+                    val pillTopOffset by animateDpAsState(
+                        targetValue = if (chromeVisible) 66.dp else 10.dp,
+                        label = "translationPillTop",
+                    )
                     if (translating) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
-                                .padding(top = 6.dp)
+                                .statusBarsPadding()
+                                .padding(top = pillTopOffset)
                                 .testTag("lyrics_translating_pill"),
                         ) {
                             Row(
@@ -565,7 +669,8 @@ fun LyricsDisplayScreen(
                             color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
-                                .padding(top = 6.dp)
+                                .statusBarsPadding()
+                                .padding(top = pillTopOffset)
                                 .clickable { translationTrigger += 1 }
                                 .testTag("lyrics_translate_retry"),
                         ) {
@@ -579,22 +684,228 @@ fun LyricsDisplayScreen(
                     }
                 }
             }
+        }
 
-            if (controller != null) {
-                LyricsControlsBar(
-                    controller = controller,
-                    repository = repository,
-                    snap = snap,
-                    allTracks = allTracks ?: emptyList(),
-                    currentTrack = currentTrack,
-                    bookmarks = bookmarks,
-                    positionMs = positionMs,
-                    durationMs = durationMs,
-                    playing = playing,
-                    onAddToPlaylist = onAddToPlaylist,
-                    onShareRequest = onShareRequest,
-                    onOpenBookmarks = { bookmarkDialogOpen = true },
-                )
+        if (isLyricsView) {
+            // Fullscreen lyrics mode: single large lyrics viewport edge-to-edge while controls
+            // float at the edges (left/right vertical side rails in landscape; top/bottom in portrait)
+            // and auto-hide cleanly for uninterrupted reading.
+            Box(Modifier.fillMaxSize()) {
+                lyricsContentBlock(Modifier.fillMaxSize().displayCutoutPadding())
+
+                if (isLandscape) {
+                    val origDir = LocalLayoutDirection.current
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = chromeVisible,
+                        enter = fadeIn() + slideInVertically { -it },
+                        exit = fadeOut() + slideOutVertically { -it },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .displayCutoutPadding()
+                            .padding(start = 68.dp, end = 68.dp, top = 4.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                            ),
+                            tonalElevation = 2.dp,
+                        ) {
+                            topBarBlock(Modifier.padding(horizontal = 2.dp))
+                        }
+                    }
+
+                    if (controller != null) {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Box(Modifier.fillMaxSize()) {
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = chromeVisible,
+                                    enter = fadeIn() + slideInHorizontally { -it },
+                                    exit = fadeOut() + slideOutHorizontally { -it },
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .statusBarsPadding()
+                                        .navigationBarsPadding()
+                                        .displayCutoutPadding()
+                                        .padding(start = 8.dp, top = 6.dp, bottom = 6.dp)
+                                        .pointerInput(Unit) {
+                                            awaitPointerEventScope {
+                                                while (true) {
+                                                    awaitPointerEvent(PointerEventPass.Initial)
+                                                    chromeInteractionTick++
+                                                }
+                                            }
+                                        },
+                                ) {
+                                    CompositionLocalProvider(LocalLayoutDirection provides origDir) {
+                                        LyricsLeftQuickRail(
+                                            controller = controller,
+                                            repository = repository,
+                                            snap = snap,
+                                            allTracks = allTracks ?: emptyList(),
+                                            currentTrack = currentTrack,
+                                            bookmarks = bookmarks,
+                                            onShareRequest = onShareRequest,
+                                            onOpenBookmarks = {
+                                                chromeInteractionTick++
+                                                bookmarkDialogOpen = true
+                                            },
+                                            onMenuExpandedChange = { controlsMenuOpen = it },
+                                        )
+                                    }
+                                }
+
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = chromeVisible,
+                                    enter = fadeIn() + slideInHorizontally { it },
+                                    exit = fadeOut() + slideOutHorizontally { it },
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .statusBarsPadding()
+                                        .navigationBarsPadding()
+                                        .displayCutoutPadding()
+                                        .padding(end = 8.dp, top = 6.dp, bottom = 6.dp)
+                                        .pointerInput(Unit) {
+                                            awaitPointerEventScope {
+                                                while (true) {
+                                                    awaitPointerEvent(PointerEventPass.Initial)
+                                                    chromeInteractionTick++
+                                                }
+                                            }
+                                        },
+                                ) {
+                                    LyricsRightTransportRail(
+                                        controller = controller,
+                                        durationMs = durationMs,
+                                        playing = playing,
+                                    )
+                                }
+
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = chromeVisible,
+                                    enter = fadeIn() + slideInVertically { it },
+                                    exit = fadeOut() + slideOutVertically { it },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .navigationBarsPadding()
+                                        .displayCutoutPadding()
+                                        .padding(start = 68.dp, end = 68.dp, bottom = 4.dp)
+                                        .pointerInput(Unit) {
+                                            awaitPointerEventScope {
+                                                while (true) {
+                                                    awaitPointerEvent(PointerEventPass.Initial)
+                                                    chromeInteractionTick++
+                                                }
+                                            }
+                                        },
+                                ) {
+                                    LyricsSlimSeekPill(
+                                        controller = controller,
+                                        snap = snap,
+                                        bookmarks = bookmarks,
+                                        positionMs = positionMs,
+                                        durationMs = durationMs,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = chromeVisible,
+                        enter = fadeIn() + slideInVertically { -it },
+                        exit = fadeOut() + slideOutVertically { -it },
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            bg.copy(alpha = 0.94f),
+                                            bg.copy(alpha = 0.80f),
+                                            Color.Transparent,
+                                        )
+                                    )
+                                )
+                                .statusBarsPadding()
+                                .displayCutoutPadding()
+                        ) {
+                            topBarBlock(Modifier)
+                        }
+                    }
+
+                    if (controller != null) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = chromeVisible,
+                            enter = fadeIn() + slideInVertically { it },
+                            exit = fadeOut() + slideOutVertically { it },
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .displayCutoutPadding()
+                                    .pointerInput(Unit) {
+                                        awaitPointerEventScope {
+                                            while (true) {
+                                                awaitPointerEvent(PointerEventPass.Initial)
+                                                chromeInteractionTick++
+                                            }
+                                        }
+                                    },
+                            ) {
+                                LyricsControlsBar(
+                                    controller = controller,
+                                    repository = repository,
+                                    snap = snap,
+                                    allTracks = allTracks ?: emptyList(),
+                                    currentTrack = currentTrack,
+                                    bookmarks = bookmarks,
+                                    positionMs = positionMs,
+                                    durationMs = durationMs,
+                                    playing = playing,
+                                    compact = false,
+                                    onAddToPlaylist = onAddToPlaylist,
+                                    onShareRequest = onShareRequest,
+                                    onOpenBookmarks = {
+                                        chromeInteractionTick++
+                                        bookmarkDialogOpen = true
+                                    },
+                                    onMenuExpandedChange = { controlsMenuOpen = it },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize().systemBarsPadding()) {
+                topBarBlock(Modifier)
+                lyricsContentBlock(Modifier.weight(1f))
+                if (controller != null) {
+                    LyricsControlsBar(
+                        controller = controller,
+                        repository = repository,
+                        snap = snap,
+                        allTracks = allTracks ?: emptyList(),
+                        currentTrack = currentTrack,
+                        bookmarks = bookmarks,
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        playing = playing,
+                        compact = isLandscape,
+                        onAddToPlaylist = onAddToPlaylist,
+                        onShareRequest = onShareRequest,
+                        onOpenBookmarks = { bookmarkDialogOpen = true },
+                        onMenuExpandedChange = { controlsMenuOpen = it },
+                    )
+                }
             }
         }
     }
@@ -609,6 +920,12 @@ fun LyricsDisplayScreen(
             onDismiss = { settingsOpen = false },
         )
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 private fun parseFilename(filename: String): Pair<String, String>? {
@@ -631,6 +948,9 @@ private fun parseFilename(filename: String): Pair<String, String>? {
 private fun sourceLabel(src: String): String = when (src) {
     "lrclib" -> "LRCLIB"
     "lrclib-search" -> "LRCLIB search"
+    "netease" -> "NetEase"
+    "lyrist" -> "Lyrist"
+    "textyl" -> "Textyl"
     "genius" -> "Genius"
     "lyrics.ovh" -> "lyrics.ovh"
     else -> src
@@ -1035,20 +1355,37 @@ private fun SyncedBody(
     translations: List<String>?,
     positionMs: Long,
     prefs: DisplayPrefs,
+    isLandscape: Boolean,
+    chromeVisible: Boolean,
+    onRevealChrome: () -> Unit,
+    onToggleChrome: () -> Unit,
     onSeek: (Long) -> Unit,
 ) {
     val listState = rememberLazyListState()
     val rawActive = LrcParser.activeIndex(lines, positionMs)
     val active = if (rawActive < 0) 0 else rawActive
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val vp = maxHeight * 0.45f
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onToggleChrome,
+            ),
+    ) {
+        val vp = if (isLandscape) maxHeight * 0.34f else maxHeight * 0.44f
         LaunchedEffect(active, maxHeight) {
             runCatching { listState.animateScrollToItem(active) }
         }
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(vertical = vp),
+            contentPadding = PaddingValues(
+                start = if (isLandscape) 64.dp else 0.dp,
+                end = if (isLandscape) 64.dp else 0.dp,
+                top = vp,
+                bottom = vp,
+            ),
         ) {
             itemsIndexed(lines) { idx, line ->
                 val dist = abs(idx - active)
@@ -1058,7 +1395,13 @@ private fun SyncedBody(
                     isActive = idx == active,
                     distance = dist,
                     prefs = prefs,
-                    onClick = { onSeek(line.timeMs) },
+                    onClick = {
+                        if (chromeVisible) {
+                            onSeek(line.timeMs)
+                        } else {
+                            onRevealChrome()
+                        }
+                    },
                 )
             }
         }
@@ -1130,14 +1473,24 @@ private fun PlainBody(
     text: String,
     translations: List<String>?,
     prefs: DisplayPrefs,
+    isLandscape: Boolean,
+    onToggleChrome: () -> Unit,
 ) {
     val lines = remember(text) { text.lines() }
     val showTr = prefs.showTranslation && translations != null && translations.size == lines.size
     Column(
         Modifier
             .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onToggleChrome,
+            )
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 32.dp),
+            .padding(
+                horizontal = if (isLandscape) 72.dp else 24.dp,
+                vertical = if (isLandscape) 48.dp else 64.dp,
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (!showTr) {
@@ -1350,15 +1703,21 @@ private fun LyricsControlsBar(
     positionMs: Long,
     durationMs: Long,
     playing: Boolean,
+    compact: Boolean = false,
     onAddToPlaylist: ((Track) -> Unit)?,
     onShareRequest: ((Track) -> Unit)?,
     onOpenBookmarks: () -> Unit,
+    onMenuExpandedChange: (Boolean) -> Unit = {},
 ) {
     val s = LocalStrings.current
     val onSurface = MaterialTheme.colorScheme.onSurface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     var speedMenuOpen by remember { mutableStateOf(false) }
     var sleepMenuOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(speedMenuOpen, sleepMenuOpen) {
+        onMenuExpandedChange(speedMenuOpen || sleepMenuOpen)
+    }
 
     val shuffleOn = snap?.shuffleEnabled ?: controller.shuffleModeEnabled
     val repeatMode = snap?.repeatMode ?: controller.repeatMode
@@ -1368,257 +1727,342 @@ private fun LyricsControlsBar(
     val sleepRemainingMs = snap?.sleepRemainingMs
     val sleepEndOfTrack = snap?.sleepEndOfTrack ?: false
 
-    Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-        shape = RoundedCornerShape(26.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-        tonalElevation = 2.dp,
-    ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            // Quick-action strip: all player tools visible without horizontal scroll
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+    val quickActionsRow: @Composable (Modifier) -> Unit = { rowMod ->
+        Row(
+            rowMod,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LyricsQuickAction(
+                iconRes = R.drawable.ic_share,
+                contentDescription = s.shareDesc,
+                badge = null,
+                active = false,
+                enabled = currentTrack != null && onShareRequest != null,
+                onClick = { if (currentTrack != null) onShareRequest?.invoke(currentTrack) },
+                modifier = Modifier.weight(1f).testTag("lyrics_share_btn"),
+            )
+            LyricsQuickAction(
+                iconRes = R.drawable.ic_shuffle,
+                contentDescription = s.shuffleDesc,
+                badge = null,
+                active = shuffleOn,
+                onClick = { repository?.toggleShuffle(allTracks) },
+                modifier = Modifier.weight(1f).testTag("lyrics_shuffle_btn"),
+            )
+            LyricsQuickAction(
+                iconRes = if (repeatMode == Player.REPEAT_MODE_ONE) {
+                    R.drawable.ic_repeat_one
+                } else {
+                    R.drawable.ic_repeat
+                },
+                contentDescription = "Repeat mode",
+                badge = null,
+                active = repeatMode != Player.REPEAT_MODE_OFF,
+                onClick = { repository?.cycleRepeatMode() },
+                modifier = Modifier.weight(1f).testTag("lyrics_repeat_btn"),
+            )
+
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                val speedActive = abs(speed - 1.0f) > 0.02f
+                LyricsQuickAction(
+                    iconRes = R.drawable.ic_speed,
+                    contentDescription = s.speedLabel(String.format(Locale.US, "%.2gx", speed)),
+                    badge = if (speedActive) String.format(Locale.US, "%.2gx", speed) else null,
+                    active = speedActive,
+                    onClick = { speedMenuOpen = true },
+                    modifier = Modifier.fillMaxWidth().testTag("lyrics_speed_btn"),
+                )
+                DropdownMenu(
+                    expanded = speedMenuOpen,
+                    onDismissRequest = { speedMenuOpen = false },
+                ) {
+                    listOf(0.75f, 0.9f, 1.0f, 1.15f, 1.25f, 1.5f, 2.0f).forEach { sp ->
+                        DropdownMenuItem(
+                            text = { Text(String.format(Locale.US, "%.2gx", sp)) },
+                            onClick = {
+                                repository?.setPlaybackSpeed(sp)
+                                speedMenuOpen = false
+                            },
+                        )
+                    }
+                }
+            }
+
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                val sleepActive = sleepRemainingMs != null || sleepEndOfTrack
+                val sleepBadge = when {
+                    sleepEndOfTrack -> "1♪"
+                    sleepRemainingMs != null -> {
+                        val mins = ((sleepRemainingMs + 59_000L) / 60_000L).coerceAtLeast(1)
+                        s.sleepMinutesShort(mins.toInt())
+                    }
+                    else -> null
+                }
+                LyricsQuickAction(
+                    iconRes = R.drawable.ic_sleep_timer,
+                    contentDescription = s.sleepTimerButton,
+                    badge = sleepBadge,
+                    active = sleepActive,
+                    onClick = { sleepMenuOpen = true },
+                    modifier = Modifier.fillMaxWidth().testTag("lyrics_sleep_btn"),
+                )
+                DropdownMenu(
+                    expanded = sleepMenuOpen,
+                    onDismissRequest = { sleepMenuOpen = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(s.sleepOff) },
+                        onClick = { repository?.setSleepTimerMinutes(null); sleepMenuOpen = false },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(s.sleepEndOfTrack) },
+                        onClick = { repository?.setSleepEndOfTrack(true); sleepMenuOpen = false },
+                    )
+                    listOf(10, 20, 30, 45, 60).forEach { min ->
+                        DropdownMenuItem(
+                            text = { Text(s.sleepMinutes(min)) },
+                            onClick = { repository?.setSleepTimerMinutes(min); sleepMenuOpen = false },
+                        )
+                    }
+                }
+            }
+
+            LyricsQuickAction(
+                iconRes = R.drawable.ic_ab_loop,
+                contentDescription = s.abLoopButton,
+                badge = when {
+                    abEndMs != null -> "A↔B"
+                    abStartMs != null -> "A"
+                    else -> null
+                },
+                active = abStartMs != null,
+                onClick = { repository?.toggleAbLoopPoint() },
+                modifier = Modifier.weight(1f).testTag("lyrics_ab_btn"),
+            )
+
+            LyricsQuickAction(
+                iconRes = R.drawable.ic_bookmark,
+                contentDescription = s.bookmarksButton,
+                badge = if (bookmarks.isNotEmpty()) "${bookmarks.size}" else null,
+                active = bookmarks.isNotEmpty(),
+                enabled = currentTrack != null,
+                onClick = onOpenBookmarks,
+                modifier = Modifier.weight(1f).testTag("lyrics_bookmarks_btn"),
+            )
+        }
+    }
+
+    val transportRow: @Composable (Modifier) -> Unit = { rowMod ->
+        Row(
+            rowMod,
+            horizontalArrangement = if (compact) Arrangement.spacedBy(4.dp) else Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = { runCatching { controller.seekToPreviousMediaItem() } },
+                enabled = controller.hasPreviousMediaItem(),
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("lyrics_prev"),
             ) {
-                LyricsQuickAction(
-                    iconRes = R.drawable.ic_share,
-                    contentDescription = s.shareDesc,
-                    badge = null,
-                    active = false,
-                    enabled = currentTrack != null && onShareRequest != null,
-                    onClick = { if (currentTrack != null) onShareRequest?.invoke(currentTrack) },
-                    modifier = Modifier.weight(1f).testTag("lyrics_share_btn"),
-                )
-                LyricsQuickAction(
-                    iconRes = R.drawable.ic_shuffle,
-                    contentDescription = s.shuffleDesc,
-                    badge = null,
-                    active = shuffleOn,
-                    onClick = { repository?.toggleShuffle(allTracks) },
-                    modifier = Modifier.weight(1f).testTag("lyrics_shuffle_btn"),
-                )
-                LyricsQuickAction(
-                    iconRes = if (repeatMode == Player.REPEAT_MODE_ONE) {
-                        R.drawable.ic_repeat_one
-                    } else {
-                        R.drawable.ic_repeat
-                    },
-                    contentDescription = "Repeat mode",
-                    badge = null,
-                    active = repeatMode != Player.REPEAT_MODE_OFF,
-                    onClick = { repository?.cycleRepeatMode() },
-                    modifier = Modifier.weight(1f).testTag("lyrics_repeat_btn"),
-                )
-
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    val speedActive = abs(speed - 1.0f) > 0.02f
-                    LyricsQuickAction(
-                        iconRes = R.drawable.ic_speed,
-                        contentDescription = s.speedLabel(String.format(Locale.US, "%.2gx", speed)),
-                        badge = if (speedActive) String.format(Locale.US, "%.2gx", speed) else null,
-                        active = speedActive,
-                        onClick = { speedMenuOpen = true },
-                        modifier = Modifier.fillMaxWidth().testTag("lyrics_speed_btn"),
-                    )
-                    DropdownMenu(
-                        expanded = speedMenuOpen,
-                        onDismissRequest = { speedMenuOpen = false },
-                    ) {
-                        listOf(0.75f, 0.9f, 1.0f, 1.15f, 1.25f, 1.5f, 2.0f).forEach { sp ->
-                            DropdownMenuItem(
-                                text = { Text(String.format(Locale.US, "%.2gx", sp)) },
-                                onClick = {
-                                    repository?.setPlaybackSpeed(sp)
-                                    speedMenuOpen = false
-                                },
-                            )
-                        }
-                    }
-                }
-
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    val sleepActive = sleepRemainingMs != null || sleepEndOfTrack
-                    val sleepBadge = when {
-                        sleepEndOfTrack -> "1♪"
-                        sleepRemainingMs != null -> {
-                            val mins = ((sleepRemainingMs + 59_000L) / 60_000L).coerceAtLeast(1)
-                            s.sleepMinutesShort(mins.toInt())
-                        }
-                        else -> null
-                    }
-                    LyricsQuickAction(
-                        iconRes = R.drawable.ic_sleep_timer,
-                        contentDescription = s.sleepTimerButton,
-                        badge = sleepBadge,
-                        active = sleepActive,
-                        onClick = { sleepMenuOpen = true },
-                        modifier = Modifier.fillMaxWidth().testTag("lyrics_sleep_btn"),
-                    )
-                    DropdownMenu(
-                        expanded = sleepMenuOpen,
-                        onDismissRequest = { sleepMenuOpen = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(s.sleepOff) },
-                            onClick = { repository?.setSleepTimerMinutes(null); sleepMenuOpen = false },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(s.sleepEndOfTrack) },
-                            onClick = { repository?.setSleepEndOfTrack(true); sleepMenuOpen = false },
-                        )
-                        listOf(10, 20, 30, 45, 60).forEach { min ->
-                            DropdownMenuItem(
-                                text = { Text(s.sleepMinutes(min)) },
-                                onClick = { repository?.setSleepTimerMinutes(min); sleepMenuOpen = false },
-                            )
-                        }
-                    }
-                }
-
-                LyricsQuickAction(
-                    iconRes = R.drawable.ic_ab_loop,
-                    contentDescription = s.abLoopButton,
-                    badge = when {
-                        abEndMs != null -> "A↔B"
-                        abStartMs != null -> "A"
-                        else -> null
-                    },
-                    active = abStartMs != null,
-                    onClick = { repository?.toggleAbLoopPoint() },
-                    modifier = Modifier.weight(1f).testTag("lyrics_ab_btn"),
-                )
-
-                LyricsQuickAction(
-                    iconRes = R.drawable.ic_bookmark,
-                    contentDescription = s.bookmarksButton,
-                    badge = if (bookmarks.isNotEmpty()) "${bookmarks.size}" else null,
-                    active = bookmarks.isNotEmpty(),
-                    enabled = currentTrack != null,
-                    onClick = onOpenBookmarks,
-                    modifier = Modifier.weight(1f).testTag("lyrics_bookmarks_btn"),
+                Icon(
+                    painterResource(R.drawable.ic_skip_previous),
+                    "Previous",
+                    tint = onSurface.copy(alpha = if (controller.hasPreviousMediaItem()) 1f else 0.3f),
+                    modifier = Modifier.size(if (compact) 26.dp else 30.dp),
                 )
             }
 
-            Spacer(Modifier.height(4.dp))
-
-            SeekBarWithMarkers(
-                positionMs = positionMs,
-                durationMs = durationMs,
-                abStartMs = abStartMs,
-                abEndMs = abEndMs,
-                bookmarks = bookmarks,
-                onSeek = { controller.seekTo(it) },
+            SeekStepButton(
+                seconds = -15,
+                sizeDp = if (compact) 46.dp else 50.dp,
+                onClick = {
+                    runCatching {
+                        val newPos = (controller.currentPosition - 15_000L).coerceAtLeast(0L)
+                        controller.seekTo(newPos)
+                    }
+                },
+                contentDescription = "Rewind 15s",
+                modifier = Modifier.testTag("lyrics_rew15"),
             )
 
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        formatClockTime(positionMs),
-                        color = muted,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    )
-                    if (abStartMs != null) {
-                        val abLabel = if (abEndMs != null) {
-                            "A-B: ${formatClockTime(abStartMs)} ↔ ${formatClockTime(abEndMs)}"
+            Box(
+                Modifier
+                    .size(if (compact) 48.dp else 58.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.primary)
+                    .clickable { if (playing) controller.pause() else controller.play() }
+                    .testTag("lyrics_play_pause"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow),
+                    if (playing) "Pause" else "Play",
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(if (compact) 28.dp else 34.dp),
+                )
+            }
+
+            SeekStepButton(
+                seconds = 30,
+                sizeDp = if (compact) 46.dp else 50.dp,
+                onClick = {
+                    runCatching {
+                        val raw = controller.currentPosition + 30_000L
+                        val newPos = if (durationMs > 0) raw.coerceAtMost(durationMs) else raw
+                        controller.seekTo(newPos)
+                    }
+                },
+                contentDescription = "Forward 30s",
+                modifier = Modifier.testTag("lyrics_fwd30"),
+            )
+
+            IconButton(
+                onClick = { runCatching { controller.seekToNextMediaItem() } },
+                enabled = controller.hasNextMediaItem(),
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("lyrics_next"),
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_skip_next),
+                    "Next",
+                    tint = onSurface.copy(alpha = if (controller.hasNextMediaItem()) 1f else 0.3f),
+                    modifier = Modifier.size(if (compact) 26.dp else 30.dp),
+                )
+            }
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                horizontal = 12.dp,
+                vertical = if (compact) 6.dp else 10.dp,
+            ),
+        shape = RoundedCornerShape(if (compact) 22.dp else 26.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        tonalElevation = 2.dp,
+    ) {
+        if (compact) {
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                val wideLandscape = maxWidth >= 600.dp
+                Column(Modifier.fillMaxWidth()) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                formatClockTime(positionMs),
+                                color = muted,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            )
+                            Box(Modifier.weight(1f)) {
+                                SeekBarWithMarkers(
+                                    positionMs = positionMs,
+                                    durationMs = durationMs,
+                                    abStartMs = abStartMs,
+                                    abEndMs = abEndMs,
+                                    bookmarks = bookmarks,
+                                    onSeek = { controller.seekTo(it) },
+                                )
+                            }
+                            if (abStartMs != null) {
+                                val abLabel = if (abEndMs != null) {
+                                    "A↔B"
+                                } else {
+                                    "A:${formatClockTime(abStartMs)}"
+                                }
+                                Text(
+                                    abLabel,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            Text(
+                                formatClockTime(durationMs),
+                                color = muted,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            )
+                        }
+                        if (wideLandscape) {
+                            Spacer(Modifier.height(2.dp))
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                transportRow(Modifier)
+                                Box(
+                                    Modifier
+                                        .width(1.dp)
+                                        .height(28.dp)
+                                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                                )
+                                quickActionsRow(Modifier.weight(1f))
+                            }
                         } else {
-                            s.abSetA(formatClockTime(abStartMs))
+                            quickActionsRow(Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(2.dp))
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                transportRow(Modifier)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                // Quick-action strip: all player tools visible without horizontal scroll
+                quickActionsRow(Modifier.fillMaxWidth())
+
+                Spacer(Modifier.height(4.dp))
+
+                SeekBarWithMarkers(
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    abStartMs = abStartMs,
+                    abEndMs = abEndMs,
+                    bookmarks = bookmarks,
+                    onSeek = { controller.seekTo(it) },
+                )
+
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            formatClockTime(positionMs),
+                            color = muted,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        )
+                        if (abStartMs != null) {
+                            val abLabel = if (abEndMs != null) {
+                                "A-B: ${formatClockTime(abStartMs)} ↔ ${formatClockTime(abEndMs)}"
+                            } else {
+                                s.abSetA(formatClockTime(abStartMs))
+                            }
+                            Text(
+                                abLabel,
+                                color = MaterialTheme.colorScheme.tertiary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
                         Text(
-                            abLabel,
-                            color = MaterialTheme.colorScheme.tertiary,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    Text(
-                        formatClockTime(durationMs),
-                        color = muted,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    )
-                }
-
-                Spacer(Modifier.height(6.dp))
-
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(
-                        onClick = { runCatching { controller.seekToPreviousMediaItem() } },
-                        enabled = controller.hasPreviousMediaItem(),
-                        modifier = Modifier.minimumInteractiveComponentSize().testTag("lyrics_prev"),
-                    ) {
-                        Icon(
-                            painterResource(R.drawable.ic_skip_previous),
-                            "Previous",
-                            tint = onSurface.copy(alpha = if (controller.hasPreviousMediaItem()) 1f else 0.3f),
-                            modifier = Modifier.size(30.dp),
+                            formatClockTime(durationMs),
+                            color = muted,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         )
                     }
 
-                    SeekStepButton(
-                        seconds = -15,
-                        sizeDp = 50.dp,
-                        onClick = {
-                            runCatching {
-                                val newPos = (controller.currentPosition - 15_000L).coerceAtLeast(0L)
-                                controller.seekTo(newPos)
-                            }
-                        },
-                        contentDescription = "Rewind 15s",
-                        modifier = Modifier.testTag("lyrics_rew15"),
-                    )
+                    Spacer(Modifier.height(6.dp))
 
-                    Box(
-                        Modifier
-                            .size(58.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(MaterialTheme.colorScheme.primary)
-                            .clickable { if (playing) controller.pause() else controller.play() }
-                            .testTag("lyrics_play_pause"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow),
-                            if (playing) "Pause" else "Play",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(34.dp),
-                        )
-                    }
-
-                    SeekStepButton(
-                        seconds = 30,
-                        sizeDp = 50.dp,
-                        onClick = {
-                            runCatching {
-                                val raw = controller.currentPosition + 30_000L
-                                val newPos = if (durationMs > 0) raw.coerceAtMost(durationMs) else raw
-                                controller.seekTo(newPos)
-                            }
-                        },
-                        contentDescription = "Forward 30s",
-                        modifier = Modifier.testTag("lyrics_fwd30"),
-                    )
-
-                    IconButton(
-                        onClick = { runCatching { controller.seekToNextMediaItem() } },
-                        enabled = controller.hasNextMediaItem(),
-                        modifier = Modifier.minimumInteractiveComponentSize().testTag("lyrics_next"),
-                    ) {
-                        Icon(
-                            painterResource(R.drawable.ic_skip_next),
-                            "Next",
-                            tint = onSurface.copy(alpha = if (controller.hasNextMediaItem()) 1f else 0.3f),
-                            modifier = Modifier.size(30.dp),
-                        )
-                    }
+                    transportRow(Modifier.fillMaxWidth())
                 }
             }
         }
@@ -1668,6 +2112,318 @@ private fun LyricsQuickAction(
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Clip,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LyricsLeftQuickRail(
+    controller: MediaController,
+    repository: PlaybackRepository?,
+    snap: PlaybackSnapshot?,
+    allTracks: List<Track>,
+    currentTrack: Track?,
+    bookmarks: List<TrackBookmark>,
+    onShareRequest: ((Track) -> Unit)?,
+    onOpenBookmarks: () -> Unit,
+    onMenuExpandedChange: (Boolean) -> Unit,
+) {
+    val s = LocalStrings.current
+    var speedMenuOpen by remember { mutableStateOf(false) }
+    var sleepMenuOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(speedMenuOpen, sleepMenuOpen) {
+        onMenuExpandedChange(speedMenuOpen || sleepMenuOpen)
+    }
+
+    val shuffleOn = snap?.shuffleEnabled ?: controller.shuffleModeEnabled
+    val repeatMode = snap?.repeatMode ?: controller.repeatMode
+    val speed = snap?.playbackSpeed ?: controller.playbackParameters.speed
+    val abStartMs = snap?.abStartMs
+    val abEndMs = snap?.abEndMs
+    val sleepRemainingMs = snap?.sleepRemainingMs
+    val sleepEndOfTrack = snap?.sleepEndOfTrack ?: false
+
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        tonalElevation = 2.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .width(50.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 6.dp, horizontal = 3.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            LyricsQuickAction(
+                iconRes = R.drawable.ic_share,
+                contentDescription = s.shareDesc,
+                badge = null,
+                active = false,
+                enabled = currentTrack != null && onShareRequest != null,
+                onClick = { if (currentTrack != null) onShareRequest?.invoke(currentTrack) },
+                modifier = Modifier.fillMaxWidth().testTag("lyrics_share_btn"),
+            )
+            LyricsQuickAction(
+                iconRes = R.drawable.ic_shuffle,
+                contentDescription = s.shuffleDesc,
+                badge = null,
+                active = shuffleOn,
+                onClick = { repository?.toggleShuffle(allTracks) },
+                modifier = Modifier.fillMaxWidth().testTag("lyrics_shuffle_btn"),
+            )
+            LyricsQuickAction(
+                iconRes = if (repeatMode == Player.REPEAT_MODE_ONE) {
+                    R.drawable.ic_repeat_one
+                } else {
+                    R.drawable.ic_repeat
+                },
+                contentDescription = "Repeat mode",
+                badge = null,
+                active = repeatMode != Player.REPEAT_MODE_OFF,
+                onClick = { repository?.cycleRepeatMode() },
+                modifier = Modifier.fillMaxWidth().testTag("lyrics_repeat_btn"),
+            )
+            Box(contentAlignment = Alignment.Center) {
+                val speedActive = abs(speed - 1.0f) > 0.02f
+                LyricsQuickAction(
+                    iconRes = R.drawable.ic_speed,
+                    contentDescription = s.speedLabel(String.format(Locale.US, "%.2gx", speed)),
+                    badge = if (speedActive) String.format(Locale.US, "%.2gx", speed) else null,
+                    active = speedActive,
+                    onClick = { speedMenuOpen = true },
+                    modifier = Modifier.fillMaxWidth().testTag("lyrics_speed_btn"),
+                )
+                DropdownMenu(
+                    expanded = speedMenuOpen,
+                    onDismissRequest = { speedMenuOpen = false },
+                ) {
+                    listOf(0.75f, 0.9f, 1.0f, 1.15f, 1.25f, 1.5f, 2.0f).forEach { sp ->
+                        DropdownMenuItem(
+                            text = { Text(String.format(Locale.US, "%.2gx", sp)) },
+                            onClick = {
+                                repository?.setPlaybackSpeed(sp)
+                                speedMenuOpen = false
+                            },
+                        )
+                    }
+                }
+            }
+            Box(contentAlignment = Alignment.Center) {
+                val sleepActive = sleepRemainingMs != null || sleepEndOfTrack
+                val sleepBadge = when {
+                    sleepEndOfTrack -> "1♪"
+                    sleepRemainingMs != null -> {
+                        val mins = ((sleepRemainingMs + 59_000L) / 60_000L).coerceAtLeast(1)
+                        s.sleepMinutesShort(mins.toInt())
+                    }
+                    else -> null
+                }
+                LyricsQuickAction(
+                    iconRes = R.drawable.ic_sleep_timer,
+                    contentDescription = s.sleepTimerButton,
+                    badge = sleepBadge,
+                    active = sleepActive,
+                    onClick = { sleepMenuOpen = true },
+                    modifier = Modifier.fillMaxWidth().testTag("lyrics_sleep_btn"),
+                )
+                DropdownMenu(
+                    expanded = sleepMenuOpen,
+                    onDismissRequest = { sleepMenuOpen = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(s.sleepOff) },
+                        onClick = { repository?.setSleepTimerMinutes(null); sleepMenuOpen = false },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(s.sleepEndOfTrack) },
+                        onClick = { repository?.setSleepEndOfTrack(true); sleepMenuOpen = false },
+                    )
+                    listOf(10, 20, 30, 45, 60).forEach { min ->
+                        DropdownMenuItem(
+                            text = { Text(s.sleepMinutes(min)) },
+                            onClick = { repository?.setSleepTimerMinutes(min); sleepMenuOpen = false },
+                        )
+                    }
+                }
+            }
+            LyricsQuickAction(
+                iconRes = R.drawable.ic_ab_loop,
+                contentDescription = s.abLoopButton,
+                badge = when {
+                    abEndMs != null -> "A↔B"
+                    abStartMs != null -> "A"
+                    else -> null
+                },
+                active = abStartMs != null,
+                onClick = { repository?.toggleAbLoopPoint() },
+                modifier = Modifier.fillMaxWidth().testTag("lyrics_ab_btn"),
+            )
+            LyricsQuickAction(
+                iconRes = R.drawable.ic_bookmark,
+                contentDescription = s.bookmarksButton,
+                badge = if (bookmarks.isNotEmpty()) "${bookmarks.size}" else null,
+                active = bookmarks.isNotEmpty(),
+                enabled = currentTrack != null,
+                onClick = onOpenBookmarks,
+                modifier = Modifier.fillMaxWidth().testTag("lyrics_bookmarks_btn"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LyricsRightTransportRail(
+    controller: MediaController,
+    durationMs: Long,
+    playing: Boolean,
+) {
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        tonalElevation = 2.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .width(54.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 8.dp, horizontal = 3.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            IconButton(
+                onClick = { runCatching { controller.seekToNextMediaItem() } },
+                enabled = controller.hasNextMediaItem(),
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("lyrics_next"),
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_skip_next),
+                    "Next",
+                    tint = onSurface.copy(alpha = if (controller.hasNextMediaItem()) 1f else 0.3f),
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+            SeekStepButton(
+                seconds = 30,
+                sizeDp = 42.dp,
+                onClick = {
+                    runCatching {
+                        val raw = controller.currentPosition + 30_000L
+                        val newPos = if (durationMs > 0) raw.coerceAtMost(durationMs) else raw
+                        controller.seekTo(newPos)
+                    }
+                },
+                contentDescription = "Forward 30s",
+                modifier = Modifier.testTag("lyrics_fwd30"),
+            )
+            Box(
+                Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+                    .clickable { if (playing) controller.pause() else controller.play() }
+                    .testTag("lyrics_play_pause"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow),
+                    if (playing) "Pause" else "Play",
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+            SeekStepButton(
+                seconds = -15,
+                sizeDp = 42.dp,
+                onClick = {
+                    runCatching {
+                        val newPos = (controller.currentPosition - 15_000L).coerceAtLeast(0L)
+                        controller.seekTo(newPos)
+                    }
+                },
+                contentDescription = "Rewind 15s",
+                modifier = Modifier.testTag("lyrics_rew15"),
+            )
+            IconButton(
+                onClick = { runCatching { controller.seekToPreviousMediaItem() } },
+                enabled = controller.hasPreviousMediaItem(),
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("lyrics_prev"),
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_skip_previous),
+                    "Previous",
+                    tint = onSurface.copy(alpha = if (controller.hasPreviousMediaItem()) 1f else 0.3f),
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricsSlimSeekPill(
+    controller: MediaController,
+    snap: PlaybackSnapshot?,
+    bookmarks: List<TrackBookmark>,
+    positionMs: Long,
+    durationMs: Long,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val abStartMs = snap?.abStartMs
+    val abEndMs = snap?.abEndMs
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.60f)),
+        tonalElevation = 2.dp,
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                formatClockTime(positionMs),
+                color = muted,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            )
+            Box(Modifier.weight(1f)) {
+                SeekBarWithMarkers(
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    abStartMs = abStartMs,
+                    abEndMs = abEndMs,
+                    bookmarks = bookmarks,
+                    onSeek = { controller.seekTo(it) },
+                )
+            }
+            if (abStartMs != null) {
+                val abLabel = if (abEndMs != null) {
+                    "A↔B"
+                } else {
+                    "A:${formatClockTime(abStartMs)}"
+                }
+                Text(
+                    abLabel,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Text(
+                formatClockTime(durationMs),
+                color = muted,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
             )
         }
     }

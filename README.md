@@ -230,7 +230,7 @@ Computer Science · University of Tabriz · Tabriz, Iran
 
 If MariaPlayer is useful to you, consider rating it on Iranian app stores:
 
-- [Bazaar](https://cafebazaar.ir/app/ir.mariaplayer)
+- [Bazaar](http://cafebazaar.ir/app/?id=ir.mariaplayer&ref=share)
 - [Myket](https://myket.ir/app/ir.mariaplayer)
 
 ---
@@ -439,7 +439,7 @@ APK در app/build/outputs/apk/release/app-release.apk قرار می‌گیرد.
 
 اگر MariaPlayer برایتان مفید است، به آن در فروشگاه‌های ایرانی امتیاز دهید:
 
-- [بازار](https://cafebazaar.ir/app/ir.mariaplayer)
+- [بازار](http://cafebazaar.ir/app/?id=ir.mariaplayer&ref=share)
 - [مایکت](https://myket.ir/app/ir.mariaplayer)
 
 ## 📄 مجوز
