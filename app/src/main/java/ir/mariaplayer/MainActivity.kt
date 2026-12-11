@@ -19,6 +19,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
@@ -185,6 +187,7 @@ private fun AppRoot(
     var showNewCollectionDialog by remember { mutableStateOf(false) }
     var collectionToEdit by remember { mutableStateOf<Collection?>(null) }
     var showManageTabsDialog by remember { mutableStateOf(false) }
+    var manageTabsFocusId by remember { mutableStateOf<String?>(null) }
     var showDisplayOptionsDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
 
@@ -200,6 +203,7 @@ private fun AppRoot(
                         collection = coll,
                         trashedIds = uiState.trashedIds,
                         blacklistedIds = uiState.blacklistedIds,
+                        evalContext = uiState.ruleEvalContext,
                     ).any { it.id == track.id }
                 } == true
             if (inCurrentTab) selId else CollectionRepository.ALL_ID
@@ -530,77 +534,36 @@ private fun AppRoot(
         viewModel.setActiveScreen(SavedNavState.SCREEN_LIBRARY, false)
     }
 
-    if (showNewCollectionDialog) {
-        CollectionRuleEditor(
-            title = s.newSmartListTitle,
-            initialLabel = "",
-            initialRule = CollectionRule.Manual(emptyList()),
-            initialExclude = false,
-            allTracks = uiState.tracks,
-            confirmLabel = s.createLabel,
-            onDismiss = { showNewCollectionDialog = false },
-            onSave = { label, rule, exclude ->
-                viewModel.createCollection(label, rule, exclude)
-                showNewCollectionDialog = false
+    val renameOnlyCollection = collectionToEdit?.takeIf {
+        it.id == CollectionRepository.ALL_ID || it.id == CollectionRepository.TRASH_ID
+    }
+    renameOnlyCollection?.let { coll ->
+        var renameLabel by remember(coll.id) { mutableStateOf(coll.displayLabel(s)) }
+        AlertDialog(
+            onDismissRequest = { collectionToEdit = null },
+            title = { Text(s.editSmartListTitle, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = renameLabel,
+                    onValueChange = { renameLabel = it },
+                    singleLine = true,
+                    label = { Text(s.listNameLabel) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = renameLabel.isNotBlank(),
+                    onClick = {
+                        viewModel.updateCollection(coll.id, renameLabel.trim(), CollectionRule.All, false)
+                        collectionToEdit = null
+                    },
+                ) { Text(s.saveLabel) }
+            },
+            dismissButton = {
+                TextButton(onClick = { collectionToEdit = null }) { Text(s.cancelLabel) }
             },
         )
-    }
-
-    collectionToEdit?.let { coll ->
-        if (coll.id == CollectionRepository.ALL_ID || coll.id == CollectionRepository.TRASH_ID) {
-            var renameLabel by remember(coll.id) { mutableStateOf(coll.displayLabel(s)) }
-            AlertDialog(
-                onDismissRequest = { collectionToEdit = null },
-                title = { Text(s.editSmartListTitle, fontWeight = FontWeight.Bold) },
-                text = {
-                    OutlinedTextField(
-                        value = renameLabel,
-                        onValueChange = { renameLabel = it },
-                        singleLine = true,
-                        label = { Text(s.listNameLabel) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                },
-                confirmButton = {
-                    TextButton(
-                        enabled = renameLabel.isNotBlank(),
-                        onClick = {
-                            viewModel.updateCollection(coll.id, renameLabel.trim(), CollectionRule.All, false)
-                            collectionToEdit = null
-                        },
-                    ) { Text(s.saveLabel) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { collectionToEdit = null }) { Text(s.cancelLabel) }
-                },
-            )
-        } else {
-            CollectionRuleEditor(
-                title = s.editSmartListTitle,
-                initialLabel = coll.label,
-                initialRule = coll.rule,
-                initialExclude = coll.excludeFromOthers,
-                allTracks = uiState.tracks,
-                confirmLabel = s.saveLabel,
-                onDismiss = { collectionToEdit = null },
-                onSave = { label, rule, exclude ->
-                    viewModel.updateCollection(coll.id, label, rule, exclude)
-                    collectionToEdit = null
-                },
-                onDelete = if (!coll.isSystem) {
-                    {
-                        viewModel.deleteCollection(coll.id)
-                        collectionToEdit = null
-                    }
-                } else null,
-                pinnedCount = coll.pinnedTrackIds.size,
-                excludedCount = coll.excludedTrackIds.size,
-                onResetOverrides = {
-                    viewModel.clearCollectionOverrides(coll.id)
-                    collectionToEdit = coll.copy(pinnedTrackIds = emptySet(), excludedTrackIds = emptySet())
-                },
-            )
-        }
     }
 
     if (showManageTabsDialog) {
@@ -609,7 +572,11 @@ private fun AppRoot(
             onReorder = { viewModel.reorderCollections(it) },
             onEditCollection = { collectionToEdit = it },
             onAddCollection = { showNewCollectionDialog = true },
-            onDismiss = { showManageTabsDialog = false },
+            onDismiss = {
+                showManageTabsDialog = false
+                manageTabsFocusId = null
+            },
+            initialFocusedId = manageTabsFocusId,
         )
     }
 
@@ -633,6 +600,7 @@ private fun AppRoot(
     }
 
     CompositionLocalProvider(LocalPlaybackRepository provides viewModel.playbackRepository) {
+        Box(Modifier.fillMaxSize()) {
         val activeId = uiState.playback.trackId
         when {
             showSelfTest -> SelfTestScreen(onBack = { showSelfTest = false })
@@ -646,11 +614,7 @@ private fun AppRoot(
                     },
                     allTracks = uiState.tracks,
                     favorites = uiState.favorites,
-                    onToggleFavorite = { tid ->
-                        uiState.tracks?.firstOrNull { it.id == tid }?.let {
-                            openPlaylistPicker(it, fromPlayer = true)
-                        }
-                    },
+                    onToggleFavorite = { tid -> viewModel.toggleFavorite(tid) },
                     onDeleteRequest = { t ->
                         val hasRemaining = viewModel.trashTrack(t.id)
                         Toast.makeText(context, s.movedToTrashToast(t.title), Toast.LENGTH_SHORT).show()
@@ -679,11 +643,7 @@ private fun AppRoot(
                     },
                     allTracks = uiState.tracks,
                     favorites = uiState.favorites,
-                    onToggleFavorite = { tid ->
-                        uiState.tracks?.firstOrNull { it.id == tid }?.let {
-                            openPlaylistPicker(it, fromPlayer = true)
-                        }
-                    },
+                    onToggleFavorite = { tid -> viewModel.toggleFavorite(tid) },
                     onDeleteRequest = { t ->
                         val hasRemaining = viewModel.trashTrack(t.id)
                         Toast.makeText(context, s.movedToTrashToast(t.title), Toast.LENGTH_SHORT).show()
@@ -731,7 +691,10 @@ private fun AppRoot(
                 onShuffleClick = { viewModel.toggleShuffle() },
                 onTrackClick = { viewModel.onTrackClick(it) },
                 onOpenDisplayOptions = { showDisplayOptionsDialog = true },
-                onOpenManageTabs = { showManageTabsDialog = true },
+                onOpenManageTabs = {
+                    manageTabsFocusId = null
+                    showManageTabsDialog = true
+                },
                 onOpenLanguagePicker = { showLanguageDialog = true },
                 onLyricsClick = {
                     viewModel.dismissLyricsAlert()
@@ -763,7 +726,7 @@ private fun AppRoot(
                     viewModel.selectCollection(coll.id)
                 },
                 onAddCollection = { showNewCollectionDialog = true },
-                onEditCollection = { collectionToEdit = it },
+                onLongPressCollection = { collectionToEdit = it },
                 onDeleteRequest = { t ->
                     viewModel.trashTrack(t.id)
                     scope.launch {
@@ -818,7 +781,9 @@ private fun AppRoot(
                     Toast.makeText(context, s.movedBulkToTrashToast(ids.size), Toast.LENGTH_SHORT).show()
                 },
                 onToggleFavorite = { t -> viewModel.toggleFavorite(t.id) },
-                onActiveTrackFavoriteClick = { t -> openPlaylistPicker(t, fromPlayer = true) },
+                onFavoriteLongClick = { t -> openPlaylistPicker(t, fromPlayer = false) },
+                onActiveTrackFavoriteClick = { t -> viewModel.toggleFavorite(t.id) },
+                onActiveTrackFavoriteLongClick = { t -> openPlaylistPicker(t, fromPlayer = true) },
                 onShareTracks = { tracks -> shareAudioTracks(tracks) },
             )
         }
@@ -834,6 +799,60 @@ private fun AppRoot(
                 pendingTrackForPlaylist = null
                 pendingPlaylistSourceId = null
             }
+        }
+
+        if (showNewCollectionDialog) {
+            CollectionRuleEditor(
+                title = s.newSmartListTitle,
+                initialLabel = "",
+                initialRule = CollectionRule.Manual(emptyList()),
+                initialExclude = false,
+                allTracks = uiState.tracks,
+                trashedIds = uiState.trashedIds,
+                availableFolders = uiState.folders,
+                evalContext = uiState.ruleEvalContext,
+                confirmLabel = s.createLabel,
+                onDismiss = { showNewCollectionDialog = false },
+                onSave = { label, rule, exclude ->
+                    viewModel.createCollection(label, rule, exclude)
+                    showNewCollectionDialog = false
+                },
+            )
+        }
+
+        val ruleEditorCollection = collectionToEdit?.takeUnless {
+            it.id == CollectionRepository.ALL_ID || it.id == CollectionRepository.TRASH_ID
+        }
+        ruleEditorCollection?.let { coll ->
+            CollectionRuleEditor(
+                title = s.editSmartListTitle,
+                initialLabel = coll.label,
+                initialRule = coll.rule,
+                initialExclude = coll.excludeFromOthers,
+                allTracks = uiState.tracks,
+                trashedIds = uiState.trashedIds,
+                availableFolders = uiState.folders,
+                evalContext = uiState.ruleEvalContext,
+                confirmLabel = s.saveLabel,
+                onDismiss = { collectionToEdit = null },
+                onSave = { label, rule, exclude ->
+                    viewModel.updateCollection(coll.id, label, rule, exclude)
+                    collectionToEdit = null
+                },
+                onDelete = if (!coll.isSystem) {
+                    {
+                        viewModel.deleteCollection(coll.id)
+                        collectionToEdit = null
+                    }
+                } else null,
+                pinnedCount = coll.pinnedTrackIds.size,
+                excludedCount = coll.excludedTrackIds.size,
+                onResetOverrides = {
+                    viewModel.clearCollectionOverrides(coll.id)
+                    collectionToEdit = coll.copy(pinnedTrackIds = emptySet(), excludedTrackIds = emptySet())
+                },
+            )
+        }
         }
     }
 }

@@ -40,7 +40,14 @@ object LibraryScanner {
             MediaStore.Audio.Media.DISPLAY_NAME,
             MediaStore.Audio.Media.SIZE,
             MediaStore.Audio.Media.DATE_ADDED,
+            MediaStore.Audio.Media.MIME_TYPE,
+            MediaStore.Audio.Media.YEAR,
+            MediaStore.Audio.Media.TRACK,
         )
+        if (Build.VERSION.SDK_INT >= 30) {
+            base += MediaStore.Audio.Media.BITRATE
+            base += MediaStore.Audio.Media.GENRE
+        }
         val pathCol = if (Build.VERSION.SDK_INT >= 29)
             MediaStore.Audio.Media.RELATIVE_PATH
         else
@@ -61,22 +68,52 @@ object LibraryScanner {
             val nameCol = c.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
             val sizeCol = c.getColumnIndex(MediaStore.Audio.Media.SIZE)
             val dateCol = c.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+            val mimeCol = c.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
+            val yearCol = c.getColumnIndex(MediaStore.Audio.Media.YEAR)
+            val trackCol = c.getColumnIndex(MediaStore.Audio.Media.TRACK)
+            val bitrateCol = if (Build.VERSION.SDK_INT >= 30) {
+                c.getColumnIndex(MediaStore.Audio.Media.BITRATE)
+            } else -1
+            val genreCol = if (Build.VERSION.SDK_INT >= 30) {
+                c.getColumnIndex(MediaStore.Audio.Media.GENRE)
+            } else -1
             val pCol = c.getColumnIndex(pathCol)
             while (c.moveToNext()) {
                 val id = c.getLong(idCol)
                 val uri = ContentUris.withAppendedId(collection, id)
                 val raw = if (pCol >= 0) c.getString(pCol) else null
+                val durMs = c.getLong(durCol).coerceAtLeast(0L)
+                val sizeBytes = if (sizeCol >= 0) c.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                val rawBitrate = if (bitrateCol >= 0) c.getInt(bitrateCol).coerceAtLeast(0) else 0
+                val bitrateKbps = when {
+                    rawBitrate > 2_000 -> (rawBitrate + 500) / 1_000
+                    rawBitrate > 0 -> rawBitrate
+                    durMs >= 3_000L && sizeBytes > 0L -> ((sizeBytes * 8L) / durMs).toInt().coerceIn(8, 10_000)
+                    else -> 0
+                }
+                val rawTrackNum = if (trackCol >= 0) c.getInt(trackCol).coerceAtLeast(0) else 0
+                val cleanTrackNum = if (rawTrackNum >= 1000) rawTrackNum % 1000 else rawTrackNum
+                val rawYear = if (yearCol >= 0) c.getInt(yearCol).coerceAtLeast(0) else 0
+                val cleanYear = if (rawYear in 1900..2100) rawYear else 0
+                val rawGenre = if (genreCol >= 0) {
+                    c.getString(genreCol)?.trim()?.takeUnless { it.isBlank() || it == "<unknown>" }
+                } else null
                 out += Track(
                     id = id,
                     title = c.getString(titleCol) ?: "Unknown title",
                     artist = c.getString(artistCol)?.takeUnless { it.isBlank() || it == "<unknown>" },
                     album = c.getString(albumCol)?.takeUnless { it.isBlank() || it == "<unknown>" },
-                    durationMs = c.getLong(durCol),
+                    durationMs = durMs,
                     contentUri = uri.toString(),
                     folder = folderName(raw),
                     filename = if (nameCol >= 0) (c.getString(nameCol) ?: "") else "",
-                    sizeBytes = if (sizeCol >= 0) c.getLong(sizeCol).coerceAtLeast(0L) else 0L,
+                    sizeBytes = sizeBytes,
                     dateAddedSec = if (dateCol >= 0) c.getLong(dateCol).coerceAtLeast(0L) else 0L,
+                    bitrateKbps = bitrateKbps,
+                    mimeType = if (mimeCol >= 0) (c.getString(mimeCol) ?: "") else "",
+                    year = cleanYear,
+                    trackNumber = cleanTrackNum,
+                    genre = rawGenre,
                 )
             }
         }

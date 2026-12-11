@@ -17,6 +17,11 @@ private val Context.dataStore by preferencesDataStore(name = "playback")
 
 data class ResumeState(val trackId: Long?, val positionMs: Long)
 data class PlaybackModes(val shuffleEnabled: Boolean = false, val repeatMode: Int = 2)
+data class PlaybackHistory(
+    val playedIds: Set<Long> = emptySet(),
+    val playCounts: Map<Long, Int> = emptyMap(),
+    val skipCounts: Map<Long, Int> = emptyMap(),
+)
 
 object PlaybackPrefs {
     private val KEY_TRACK = longPreferencesKey("last_track_id")
@@ -24,7 +29,9 @@ object PlaybackPrefs {
     private val KEY_POSITIONS = stringPreferencesKey("track_positions")
     private val KEY_SHUFFLE = booleanPreferencesKey("shuffle_enabled")
     private val KEY_REPEAT  = intPreferencesKey("repeat_mode")
+    private val KEY_PLAY_STATS = stringPreferencesKey("track_play_stats")
     private const val MAX_ENTRIES = 500
+    private const val MAX_STATS_ENTRIES = 2500
 
     fun observe(context: Context): Flow<ResumeState> =
         context.dataStore.data.map { p ->
@@ -133,4 +140,64 @@ object PlaybackPrefs {
             }
         }
     }
+
+    suspend fun recordPlay(context: Context, trackId: Long) {
+        updatePlayStat(context, trackId, isSkip = false)
+    }
+
+    suspend fun recordSkip(context: Context, trackId: Long) {
+        updatePlayStat(context, trackId, isSkip = true)
+    }
+
+    private suspend fun updatePlayStat(context: Context, trackId: Long, isSkip: Boolean) {
+        context.dataStore.edit { p ->
+            val obj = try {
+                JSONObject(p[KEY_PLAY_STATS] ?: "{}")
+            } catch (_: Exception) {
+                JSONObject()
+            }
+            val key = trackId.toString()
+            val entry = obj.optJSONObject(key) ?: JSONObject()
+            if (isSkip) {
+                entry.put("s", entry.optInt("s", 0) + 1)
+            } else {
+                entry.put("p", entry.optInt("p", 0) + 1)
+            }
+            // Refresh insertion order so pruning removes oldest inactive IDs first
+            obj.remove(key)
+            obj.put(key, entry)
+            if (obj.length() > MAX_STATS_ENTRIES) {
+                val keys = obj.keys().asSequence().toList()
+                keys.take(obj.length() - MAX_STATS_ENTRIES).forEach { obj.remove(it) }
+            }
+            p[KEY_PLAY_STATS] = obj.toString()
+        }
+    }
+
+    fun observeHistory(context: Context): Flow<PlaybackHistory> =
+        context.dataStore.data.map { p ->
+            val raw = p[KEY_PLAY_STATS] ?: return@map PlaybackHistory()
+            try {
+                val obj = JSONObject(raw)
+                val played = HashSet<Long>(obj.length())
+                val plays = HashMap<Long, Int>(obj.length())
+                val skips = HashMap<Long, Int>()
+                obj.keys().forEach { k ->
+                    val tid = k.toLongOrNull() ?: return@forEach
+                    val entry = obj.optJSONObject(k) ?: return@forEach
+                    val pc = entry.optInt("p", 0)
+                    val sc = entry.optInt("s", 0)
+                    if (pc > 0) {
+                        played += tid
+                        plays[tid] = pc
+                    }
+                    if (sc > 0) {
+                        skips[tid] = sc
+                    }
+                }
+                PlaybackHistory(playedIds = played, playCounts = plays, skipCounts = skips)
+            } catch (_: Exception) {
+                PlaybackHistory()
+            }
+        }
 }

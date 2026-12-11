@@ -2,7 +2,9 @@ package ir.mariaplayer.playback
 
 import android.content.Context
 import android.os.Bundle
+import androidx.annotation.OptIn
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -10,6 +12,7 @@ import androidx.media3.session.SessionCommand
 import com.google.common.collect.ImmutableList
 import ir.mariaplayer.R
 
+@OptIn(UnstableApi::class)
 class MariaNotificationProvider(
     private val ctx: Context,
     private val favoritesProvider: () -> Set<Long>,

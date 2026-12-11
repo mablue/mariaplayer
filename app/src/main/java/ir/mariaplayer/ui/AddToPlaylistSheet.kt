@@ -61,7 +61,9 @@ fun AddToPlaylistSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val effectiveSourceId = sourceCollectionId?.takeIf {
-        it != CollectionRepository.ALL_ID && it != CollectionRepository.TRASH_ID
+        it != CollectionRepository.ALL_ID &&
+            it != CollectionRepository.TRASH_ID &&
+            it != CollectionRepository.FAVORITES_ID
     }
     val collections by produceState<List<Collection>>(initialValue = emptyList()) {
         CollectionRepository.observe(context).collectLatest { value = it }
@@ -69,6 +71,7 @@ fun AddToPlaylistSheet(
     val targets = collections.filter {
         it.id != CollectionRepository.ALL_ID &&
             it.id != CollectionRepository.TRASH_ID &&
+            it.id != CollectionRepository.FAVORITES_ID &&
             it.id != effectiveSourceId
     }
     val pool = allTracks ?: tracks

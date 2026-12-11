@@ -77,6 +77,7 @@ fun GlassTrackRow(
     restoreMode: Boolean = false,
     onRestoreClick: (() -> Unit)? = null,
     deleteIsPermanent: Boolean = false,
+    onFavLongClick: (() -> Unit)? = null,
 ) {
     TrackSwipeRow(
         title = title,
@@ -96,5 +97,6 @@ fun GlassTrackRow(
         restoreMode = restoreMode,
         onRestoreClick = onRestoreClick,
         deleteIsPermanent = deleteIsPermanent,
+        onFavLongClick = onFavLongClick,
     )
 }

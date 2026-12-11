@@ -2,6 +2,7 @@ package ir.mariaplayer.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
@@ -35,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,9 +46,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,166 +72,187 @@ fun CollectionBar(
     onManageTabs: () -> Unit,
     modifier: Modifier = Modifier,
     counts: Map<String, Int> = emptyMap(),
-    showFolderToggle: Boolean = false,
-    folderViewEnabled: Boolean = false,
-    onToggleFolderView: ((Boolean) -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
-    Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 8.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LazyRow(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(end = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                items(collections, key = { it.id }) { c ->
-                    val selected = c.id == selectedId
-                    val contentColor by animateColorAsState(
-                        targetValue = if (selected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        animationSpec = tween(180),
-                        label = "tabColor",
-                    )
-                    val count = counts[c.id]
+    val haptics = LocalHapticFeedback.current
+    val rowState = rememberLazyListState()
 
-                    Column(
-                        modifier = Modifier
-                            .width(IntrinsicSize.Max)
-                            .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-                            .combinedClickable(
-                                onClick = { onSelect(c) },
-                                onLongClick = { onLongPress(c) },
-                            )
-                            .padding(horizontal = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = c.displayLabel(strings),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = contentColor,
-                                maxLines = 1,
-                            )
-                            if (count != null && count > 0) {
-                                Spacer(Modifier.width(5.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
-                                    },
-                                ) {
-                                    Text(
-                                        text = count.toString(),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = contentColor,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                    )
-                                }
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
-                                .background(
-                                    if (selected) MaterialTheme.colorScheme.primary
-                                    else Color.Transparent
-                                ),
-                        )
-                    }
+    LaunchedEffect(selectedId, collections) {
+        val idx = collections.indexOfFirst { it.id == selectedId }
+        if (idx >= 0) {
+            val visible = rowState.layoutInfo.visibleItemsInfo
+            val targetItem = visible.firstOrNull { it.index == idx }
+            if (targetItem == null) {
+                rowState.animateScrollToItem(idx)
+            } else {
+                val start = rowState.layoutInfo.viewportStartOffset
+                val end = rowState.layoutInfo.viewportEndOffset
+                if (targetItem.offset < start || targetItem.offset + targetItem.size > end) {
+                    rowState.animateScrollToItem(idx)
                 }
             }
+        }
+    }
 
-            if (showFolderToggle && onToggleFolderView != null) {
-                val folderTint by animateColorAsState(
-                    targetValue = if (folderViewEnabled) MaterialTheme.colorScheme.primary
+    val tabPrimaryStyle = MaterialTheme.typography.labelMedium.copy(
+        fontSize = 13.sp,
+        lineHeight = 16.sp,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+        lineHeightStyle = LineHeightStyle(
+            alignment = LineHeightStyle.Alignment.Center,
+            trim = LineHeightStyle.Trim.Both,
+        ),
+    )
+    val tabCountStyle = MaterialTheme.typography.labelSmall.copy(
+        fontSize = 8.5.sp,
+        lineHeight = 9.sp,
+        letterSpacing = 0.sp,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+        lineHeightStyle = LineHeightStyle(
+            alignment = LineHeightStyle.Alignment.Center,
+            trim = LineHeightStyle.Trim.Both,
+        ),
+    )
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        LazyRow(
+            state = rowState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(35.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            items(collections, key = { it.id }) { c ->
+                val selected = c.id == selectedId
+                val contentColor by animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                     animationSpec = tween(180),
-                    label = "folderTabColor",
+                    label = "tabColor",
                 )
+                val count = counts[c.id]
+
                 Column(
                     modifier = Modifier
+                        .height(35.dp)
                         .width(IntrinsicSize.Max)
-                        .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-                        .minimumInteractiveComponentSize()
-                        .clickable { onToggleFolderView(!folderViewEnabled) }
-                        .testTag("folder_view_toggle")
-                        .padding(horizontal = 8.dp),
+                        .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
+                        .combinedClickable(
+                            onClick = { onSelect(c) },
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onLongPress(c)
+                            },
+                        )
+                        .padding(horizontal = 9.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
+                    Spacer(Modifier.height(2.dp))
                     Box(
-                        modifier = Modifier.padding(vertical = 8.dp),
+                        modifier = Modifier.height(19.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (folderViewEnabled) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
-                                    } else {
-                                        Color.Transparent
-                                    }
-                                )
-                                .padding(horizontal = 7.dp, vertical = 3.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_folder),
-                                contentDescription = strings.folderViewToggleDesc,
-                                tint = folderTint,
-                                modifier = Modifier.size(19.dp),
+                        Text(
+                            text = c.displayLabel(strings),
+                            style = tabPrimaryStyle.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            ),
+                            color = contentColor,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier.height(10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (count != null && count > 0) {
+                            Text(
+                                text = count.toString(),
+                                style = tabCountStyle.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                ),
+                                color = contentColor.copy(alpha = if (selected) 0.9f else 0.65f),
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
                     }
+                    Spacer(Modifier.weight(1f))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp))
                             .background(
-                                if (folderViewEnabled) MaterialTheme.colorScheme.primary
+                                if (selected) MaterialTheme.colorScheme.primary
                                 else Color.Transparent
                             ),
                     )
                 }
             }
 
-            IconButton(
-                onClick = onAdd,
-                modifier = Modifier.minimumInteractiveComponentSize(),
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_add),
-                    contentDescription = strings.newSmartListTitle,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(21.dp),
-                )
-            }
-            IconButton(
-                onClick = onManageTabs,
-                modifier = Modifier.minimumInteractiveComponentSize(),
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_edit),
-                    contentDescription = strings.manageTabsTitle,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(19.dp),
-                )
+            item(key = "__tab_actions__") {
+                Row(
+                    modifier = Modifier
+                        .height(35.dp)
+                        .padding(start = 2.dp, end = 2.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 5.dp, end = 4.dp)
+                            .width(1.dp)
+                            .height(13.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .height(35.dp)
+                            .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
+                            .clickable { onAdd() }
+                            .padding(horizontal = 8.dp)
+                            .testTag("collection_add_tab"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Spacer(Modifier.height(2.dp))
+                        Box(
+                            modifier = Modifier.height(19.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_add),
+                                contentDescription = strings.newSmartListTitle,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .height(35.dp)
+                            .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
+                            .clickable { onManageTabs() }
+                            .padding(horizontal = 8.dp)
+                            .testTag("collection_manage_tabs"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Spacer(Modifier.height(2.dp))
+                        Box(
+                            modifier = Modifier.height(19.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_edit),
+                                contentDescription = strings.manageTabsTitle,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.5.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
         HorizontalDivider(
@@ -245,11 +273,28 @@ fun CollectionSidePanel(
     onManageTabs: () -> Unit,
     modifier: Modifier = Modifier,
     counts: Map<String, Int> = emptyMap(),
-    showFolderToggle: Boolean = false,
-    folderViewEnabled: Boolean = false,
-    onToggleFolderView: ((Boolean) -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
+    val haptics = LocalHapticFeedback.current
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(selectedId, collections) {
+        val idx = collections.indexOfFirst { it.id == selectedId }
+        if (idx >= 0) {
+            val visible = listState.layoutInfo.visibleItemsInfo
+            val targetItem = visible.firstOrNull { it.index == idx }
+            if (targetItem == null) {
+                listState.animateScrollToItem(idx)
+            } else {
+                val start = listState.layoutInfo.viewportStartOffset
+                val end = listState.layoutInfo.viewportEndOffset
+                if (targetItem.offset < start || targetItem.offset + targetItem.size > end) {
+                    listState.animateScrollToItem(idx)
+                }
+            }
+        }
+    }
+
     Column(
         modifier = modifier
             .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -268,39 +313,6 @@ fun CollectionSidePanel(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (showFolderToggle && onToggleFolderView != null) {
-                IconButton(
-                    onClick = { onToggleFolderView(!folderViewEnabled) },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("folder_view_toggle"),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (folderViewEnabled) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    Color.Transparent
-                                }
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_folder),
-                            contentDescription = strings.folderViewToggleDesc,
-                            tint = if (folderViewEnabled) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-                }
-            }
             IconButton(
                 onClick = onAdd,
                 modifier = Modifier.minimumInteractiveComponentSize(),
@@ -328,6 +340,7 @@ fun CollectionSidePanel(
         Spacer(Modifier.height(4.dp))
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
             contentPadding = PaddingValues(bottom = 12.dp),
@@ -361,7 +374,10 @@ fun CollectionSidePanel(
                         .clip(RoundedCornerShape(14.dp))
                         .combinedClickable(
                             onClick = { onSelect(c) },
-                            onLongClick = { onLongPress(c) },
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onLongPress(c)
+                            },
                         ),
                 ) {
                     Row(
@@ -372,8 +388,14 @@ fun CollectionSidePanel(
                     ) {
                         Text(
                             text = c.displayLabel(strings),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                lineHeightStyle = LineHeightStyle(
+                                    alignment = LineHeightStyle.Alignment.Center,
+                                    trim = LineHeightStyle.Trim.Both,
+                                ),
+                            ),
                             color = fg,
                             softWrap = true,
                             modifier = Modifier.weight(1f),
@@ -390,8 +412,15 @@ fun CollectionSidePanel(
                             ) {
                                 Text(
                                     text = count.toString(),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        lineHeightStyle = LineHeightStyle(
+                                            alignment = LineHeightStyle.Alignment.Center,
+                                            trim = LineHeightStyle.Trim.Both,
+                                        ),
+                                    ),
                                     color = fg,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                                 )
@@ -411,6 +440,7 @@ fun ManageTabsDialog(
     onEditCollection: (Collection) -> Unit,
     onAddCollection: () -> Unit,
     onDismiss: () -> Unit,
+    initialFocusedId: String? = null,
 ) {
     val s = LocalStrings.current
     val fixedFirst = remember(collections) {
@@ -418,6 +448,17 @@ fun ManageTabsDialog(
     }
     var movable by remember(collections) {
         mutableStateOf(collections.filter { it.id != CollectionRepository.ALL_ID })
+    }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(initialFocusedId) {
+        if (initialFocusedId != null) {
+            val idx = movable.indexOfFirst { it.id == initialFocusedId }
+            if (idx >= 0) {
+                val targetIndex = if (fixedFirst != null) idx + 1 else idx
+                listState.scrollToItem(targetIndex)
+            }
+        }
     }
 
     AlertDialog(
@@ -449,16 +490,23 @@ fun ManageTabsDialog(
                 }
                 Spacer(Modifier.height(10.dp))
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 360.dp),
+                        .weight(1f, fill = false)
+                        .heightIn(max = 340.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (fixedFirst != null) {
                         item(key = fixedFirst.id) {
+                            val isFocused = initialFocusedId == fixedFirst.id
                             Surface(
                                 shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                color = if (isFocused) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = if (isFocused) {
+                                    BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                                } else null,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
@@ -492,9 +540,14 @@ fun ManageTabsDialog(
                         }
                     }
                     itemsIndexed(movable, key = { _, item -> item.id }) { idx, coll ->
+                        val isFocused = initialFocusedId == coll.id
                         Surface(
                             shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            color = if (isFocused) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                            else MaterialTheme.colorScheme.surfaceContainer,
+                            border = if (isFocused) {
+                                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                            } else null,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
@@ -507,7 +560,7 @@ fun ManageTabsDialog(
                                     Text(
                                         coll.displayLabel(s),
                                         style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Medium,
+                                        fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Medium,
                                         softWrap = true,
                                     )
                                     if (coll.isParametric) {

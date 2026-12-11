@@ -5,9 +5,16 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 
 private val Context.lyricsStore by preferencesDataStore(name = "lyrics_cache")
+
+data class LyricsIndex(
+    val anyIds: Set<Long> = emptySet(),
+    val syncedIds: Set<Long> = emptySet(),
+)
 
 object LyricsCache {
 
@@ -18,6 +25,33 @@ object LyricsCache {
     ) {
         val hasLyrics: Boolean get() = !synced.isNullOrBlank() || !plain.isNullOrBlank()
     }
+
+    fun observeIndex(context: Context): Flow<LyricsIndex> =
+        context.lyricsStore.data.map { prefs ->
+            val anyIds = HashSet<Long>()
+            val syncedIds = HashSet<Long>()
+            for ((prefKey, value) in prefs.asMap()) {
+                val name = prefKey.name
+                if (!name.startsWith("lyrics_")) continue
+                val str = (value as? String)?.takeUnless {
+                    it.isBlank() || it.equals("null", ignoreCase = true)
+                } ?: continue
+                when {
+                    name.endsWith("_synced") -> {
+                        val tid = name.removePrefix("lyrics_").removeSuffix("_synced").toLongOrNull()
+                        if (tid != null) {
+                            anyIds += tid
+                            syncedIds += tid
+                        }
+                    }
+                    name.endsWith("_plain") -> {
+                        val tid = name.removePrefix("lyrics_").removeSuffix("_plain").toLongOrNull()
+                        if (tid != null) anyIds += tid
+                    }
+                }
+            }
+            LyricsIndex(anyIds = anyIds, syncedIds = syncedIds)
+        }
 
     suspend fun read(context: Context, trackId: Long): Cached {
         val p = context.lyricsStore.data.first()

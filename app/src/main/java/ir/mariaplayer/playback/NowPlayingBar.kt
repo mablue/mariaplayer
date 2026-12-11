@@ -3,14 +3,17 @@ package ir.mariaplayer.playback
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,7 +43,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,11 +54,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -67,6 +73,7 @@ import ir.mariaplayer.art.AlbumArtCache
 import ir.mariaplayer.i18n.LocalStrings
 import java.util.Locale
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NowPlayingBar(
     controller: MediaController?,
@@ -75,6 +82,7 @@ fun NowPlayingBar(
     activeArt: Bitmap? = null,
     isFavorite: Boolean = false,
     onFavoriteClick: (() -> Unit)? = null,
+    onFavoriteLongClick: (() -> Unit)? = null,
     onShareClick: (() -> Unit)? = null,
     onDeleteClick: (() -> Unit)? = null,
 ) {
@@ -83,14 +91,10 @@ fun NowPlayingBar(
     val state by repository.state.collectAsState()
     if (state.title.isEmpty()) return
     val strings = LocalStrings.current
+    val haptics = LocalHapticFeedback.current
 
-    val fallbackArt by produceState<Bitmap?>(
-        initialValue = null,
-        key1 = state.trackId,
-    ) {
-        value = null
-        val id = state.trackId ?: return@produceState
-        value = AlbumArtCache.peek(id)
+    val fallbackArt = remember(state.trackId) {
+        state.trackId?.let { AlbumArtCache.peek(it) }
     }
     val art = activeArt ?: fallbackArt
 
@@ -398,20 +402,31 @@ fun NowPlayingBar(
                                 .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                         )
 
-                        IconButton(
-                            onClick = { onFavoriteClick?.invoke() },
-                            enabled = onFavoriteClick != null,
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .combinedClickable(
+                                    enabled = onFavoriteClick != null,
+                                    role = Role.Button,
+                                    onClick = { onFavoriteClick?.invoke() },
+                                    onLongClick = onFavoriteLongClick?.let { cb ->
+                                        {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            cb()
+                                        }
+                                    },
+                                )
                                 .testTag("mini_favorite"),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 painter = painterResource(
                                     if (isFavorite) R.drawable.ic_favorite_filled
                                     else R.drawable.ic_favorite_border
                                 ),
-                                contentDescription = strings.moveToPlaylistTitle,
+                                contentDescription = if (isFavorite) strings.swipeDislikeLabel else strings.swipeFavoriteLabel,
                                 tint = if (isFavorite) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp),
@@ -456,6 +471,7 @@ fun NowPlayingBar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NowPlayingSidePanel(
     controller: MediaController?,
@@ -464,6 +480,7 @@ fun NowPlayingSidePanel(
     activeArt: Bitmap? = null,
     isFavorite: Boolean = false,
     onFavoriteClick: (() -> Unit)? = null,
+    onFavoriteLongClick: (() -> Unit)? = null,
     onShareClick: (() -> Unit)? = null,
     onDeleteClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -473,14 +490,10 @@ fun NowPlayingSidePanel(
     val state by repository.state.collectAsState()
     if (state.title.isEmpty()) return
     val strings = LocalStrings.current
+    val haptics = LocalHapticFeedback.current
 
-    val fallbackArt by produceState<Bitmap?>(
-        initialValue = null,
-        key1 = state.trackId,
-    ) {
-        value = null
-        val id = state.trackId ?: return@produceState
-        value = AlbumArtCache.peek(id)
+    val fallbackArt = remember(state.trackId) {
+        state.trackId?.let { AlbumArtCache.peek(it) }
     }
     val art = activeArt ?: fallbackArt
 
@@ -522,8 +535,8 @@ fun NowPlayingSidePanel(
                     )
                 },
         ) {
-            Column(
-                Modifier
+            BoxWithConstraints(
+                modifier = Modifier
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
@@ -533,186 +546,224 @@ fun NowPlayingSidePanel(
                                 MaterialTheme.colorScheme.secondary.copy(alpha = 0.06f),
                             )
                         )
-                    )
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ),
             ) {
-                Row(
+                val isCompactPanel = maxWidth < 252.dp
+                val isSpaciousPanel = maxWidth >= 280.dp
+                val artSize = when {
+                    isSpaciousPanel -> 60.dp
+                    isCompactPanel -> 46.dp
+                    else -> 52.dp
+                }
+                val hPad = if (isCompactPanel) 10.dp else 14.dp
+                val vGap = if (isCompactPanel) 8.dp else 10.dp
+
+                Column(
                     Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = onExpand != null) { onExpand?.invoke() },
-                    verticalAlignment = Alignment.CenterVertically,
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = hPad, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(vGap),
                 ) {
-                    Box(
-                        Modifier
-                            .size(52.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (art != null) {
-                            Image(
-                                bitmap = art.asImageBitmap(),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_playlist),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                    }
-
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .padding(horizontal = 10.dp),
-                    ) {
-                        Text(
-                            state.title,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            softWrap = true,
-                        )
-                        if (state.artist.isNotEmpty()) {
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                state.artist,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                softWrap = true,
-                            )
-                        }
-                    }
-
-                    if (onExpand != null) {
-                        IconButton(
-                            onClick = onExpand,
-                            modifier = Modifier.minimumInteractiveComponentSize(),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_arrow_up),
-                                contentDescription = "Open player",
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                }
-
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Column(Modifier.fillMaxWidth()) {
-                        SeekPill(
-                            positionMs = state.positionMs,
-                            durationMs = state.durationMs,
-                            dragging = dragging,
-                            dragFraction = dragFraction,
-                            onDragStart = { f -> dragging = true; dragFraction = f },
-                            onDrag = { f -> dragFraction = f },
-                            onDragEnd = {
-                                if (state.durationMs > 0) {
-                                    repository.seekTo((dragFraction * state.durationMs).toLong())
-                                }
-                                dragging = false
-                            },
-                            onTap = { ms -> if (state.durationMs > 0) repository.seekTo(ms) },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                formatTime(shownPositionMs),
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                formatTime(state.durationMs),
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-
                     Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = onExpand != null) { onExpand?.invoke() },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(
-                            onClick = { repository.skipPrevious() },
-                            enabled = state.hasPrev,
-                            modifier = Modifier.minimumInteractiveComponentSize().testTag("side_prev"),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_skip_previous),
-                                contentDescription = "Previous track",
-                                tint = MaterialTheme.colorScheme.onSurface.copy(
-                                    alpha = if (state.hasPrev) 0.92f else 0.32f
-                                ),
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                        SeekStepButton(
-                            seconds = -15,
-                            compact = false,
-                            sizeDp = 38.dp,
-                            onClick = { repository.seekRelative(-15_000L) },
-                            contentDescription = "Rewind 15 seconds",
-                            modifier = Modifier.testTag("side_rew15"),
-                        )
                         Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
-                                .clickable { repository.togglePlayPause() }
-                                .testTag("side_play_pause"),
+                            Modifier
+                                .size(artSize)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                painter = painterResource(
-                                    if (state.isPlaying) R.drawable.ic_pause
-                                    else R.drawable.ic_play_arrow
-                                ),
-                                contentDescription = if (state.isPlaying) "Pause" else "Play",
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(25.dp),
-                            )
+                            if (art != null) {
+                                Image(
+                                    bitmap = art.asImageBitmap(),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_playlist),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
                         }
-                        SeekStepButton(
-                            seconds = 30,
-                            compact = false,
-                            sizeDp = 38.dp,
-                            onClick = { repository.seekRelative(30_000L) },
-                            contentDescription = "Forward 30 seconds",
-                            modifier = Modifier.testTag("side_fwd30"),
-                        )
-                        IconButton(
-                            onClick = { repository.skipNext() },
-                            enabled = state.hasNext,
-                            modifier = Modifier.minimumInteractiveComponentSize().testTag("side_next"),
+
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .padding(horizontal = if (isCompactPanel) 8.dp else 10.dp),
                         ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_skip_next),
-                                contentDescription = "Next track",
-                                tint = MaterialTheme.colorScheme.onSurface.copy(
-                                    alpha = if (state.hasNext) 0.92f else 0.32f
-                                ),
-                                modifier = Modifier.size(22.dp),
+                            Text(
+                                state.title,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
+                            if (state.artist.isNotEmpty()) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    state.artist,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        if (onExpand != null) {
+                            IconButton(
+                                onClick = onExpand,
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_arrow_up),
+                                    contentDescription = "Open player",
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                         }
                     }
+
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Column(Modifier.fillMaxWidth()) {
+                            SeekPill(
+                                positionMs = state.positionMs,
+                                durationMs = state.durationMs,
+                                dragging = dragging,
+                                dragFraction = dragFraction,
+                                onDragStart = { f -> dragging = true; dragFraction = f },
+                                onDrag = { f -> dragFraction = f },
+                                onDragEnd = {
+                                    if (state.durationMs > 0) {
+                                        repository.seekTo((dragFraction * state.durationMs).toLong())
+                                    }
+                                    dragging = false
+                                },
+                                onTap = { ms -> if (state.durationMs > 0) repository.seekTo(ms) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    formatTime(shownPositionMs),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    formatTime(state.durationMs),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = state.hasPrev) { repository.skipPrevious() }
+                                    .testTag("side_prev"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_skip_previous),
+                                    contentDescription = "Previous track",
+                                    tint = MaterialTheme.colorScheme.onSurface.copy(
+                                        alpha = if (state.hasPrev) 0.92f else 0.32f
+                                    ),
+                                    modifier = Modifier.size(if (isCompactPanel) 20.dp else 22.dp),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                SeekStepButton(
+                                    seconds = -15,
+                                    compact = false,
+                                    sizeDp = if (isCompactPanel) 34.dp else 38.dp,
+                                    onClick = { repository.seekRelative(-15_000L) },
+                                    contentDescription = "Rewind 15 seconds",
+                                    modifier = Modifier.testTag("side_rew15"),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier.weight(1.15f),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(if (isCompactPanel) 44.dp else 48.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                        .clickable { repository.togglePlayPause() }
+                                        .testTag("side_play_pause"),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        painter = painterResource(
+                                            if (state.isPlaying) R.drawable.ic_pause
+                                            else R.drawable.ic_play_arrow
+                                        ),
+                                        contentDescription = if (state.isPlaying) "Pause" else "Play",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(if (isCompactPanel) 23.dp else 25.dp),
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                SeekStepButton(
+                                    seconds = 30,
+                                    compact = false,
+                                    sizeDp = if (isCompactPanel) 34.dp else 38.dp,
+                                    onClick = { repository.seekRelative(30_000L) },
+                                    contentDescription = "Forward 30 seconds",
+                                    modifier = Modifier.testTag("side_fwd30"),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = state.hasNext) { repository.skipNext() }
+                                    .testTag("side_next"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_skip_next),
+                                    contentDescription = "Next track",
+                                    tint = MaterialTheme.colorScheme.onSurface.copy(
+                                        alpha = if (state.hasNext) 0.92f else 0.32f
+                                    ),
+                                    modifier = Modifier.size(if (isCompactPanel) 20.dp else 22.dp),
+                                )
+                            }
+                        }
 
                     Row(
                         Modifier.fillMaxWidth(),
@@ -730,17 +781,30 @@ fun NowPlayingSidePanel(
                                 modifier = Modifier.size(21.dp),
                             )
                         }
-                        IconButton(
-                            onClick = { onFavoriteClick?.invoke() },
-                            enabled = onFavoriteClick != null,
-                            modifier = Modifier.minimumInteractiveComponentSize().testTag("side_favorite"),
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .combinedClickable(
+                                    enabled = onFavoriteClick != null,
+                                    role = Role.Button,
+                                    onClick = { onFavoriteClick?.invoke() },
+                                    onLongClick = onFavoriteLongClick?.let { cb ->
+                                        {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            cb()
+                                        }
+                                    },
+                                )
+                                .testTag("side_favorite"),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 painter = painterResource(
                                     if (isFavorite) R.drawable.ic_favorite_filled
                                     else R.drawable.ic_favorite_border
                                 ),
-                                contentDescription = strings.moveToPlaylistTitle,
+                                contentDescription = if (isFavorite) strings.swipeDislikeLabel else strings.swipeFavoriteLabel,
                                 tint = if (isFavorite) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp),
@@ -773,6 +837,7 @@ fun NowPlayingSidePanel(
                     }
                 }
             }
+        }
         }
     }
 }

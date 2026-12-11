@@ -3,9 +3,11 @@ package ir.mariaplayer.playback
 import android.graphics.Bitmap
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,11 +42,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,12 +55,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,6 +80,7 @@ import ir.mariaplayer.data.TrackBookmark
 import ir.mariaplayer.i18n.LocalStrings
 import java.util.Locale
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NowPlayingScreen(
     controller: MediaController?,
@@ -110,21 +116,24 @@ fun NowPlayingScreen(
     val state by repo.state.collectAsState()
     val s = LocalStrings.current
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val currentTrack: Track? = state.trackId?.let { id -> allTracks?.firstOrNull { it.id == id } }
     val isFav: Boolean = currentTrack?.id?.let { it in favorites } == true
 
-    val fallbackArt by produceState<Bitmap?>(
-        initialValue = null,
-        key1 = state.trackId,
-    ) {
-        value = null
-        val id = state.trackId ?: return@produceState
-        val peeked = AlbumArtCache.peek(id)
-        if (peeked != null) {
-            value = peeked
-        } else {
+    var fallbackArt by remember(state.trackId) {
+        mutableStateOf(state.trackId?.let { AlbumArtCache.peek(it) })
+    }
+    LaunchedEffect(state.trackId) {
+        val id = state.trackId
+        if (id == null) {
+            fallbackArt = null
+            return@LaunchedEffect
+        }
+        if (fallbackArt == null) {
             val uri = controller.currentMediaItem?.localConfiguration?.uri?.toString()
-            if (uri != null) value = AlbumArtCache.get(context, id, uri)
+            if (uri != null) {
+                fallbackArt = AlbumArtCache.get(context, id, uri)
+            }
         }
     }
     val bmp = activeArt ?: fallbackArt
@@ -219,18 +228,29 @@ fun NowPlayingScreen(
                         }
                     }
                     if (currentTrack != null) {
-                        IconButton(
-                            onClick = { onToggleFavorite(currentTrack.id) },
+                        Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .combinedClickable(
+                                    role = Role.Button,
+                                    onClick = { onToggleFavorite(currentTrack.id) },
+                                    onLongClick = onAddToPlaylist?.let { cb ->
+                                        {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            cb(currentTrack)
+                                        }
+                                    },
+                                )
                                 .testTag("now_playing_favorite"),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 painterResource(
                                     if (isFav) R.drawable.ic_favorite_filled
                                     else R.drawable.ic_favorite_border
                                 ),
-                                contentDescription = s.moveToPlaylistTitle,
+                                contentDescription = if (isFav) s.swipeDislikeLabel else s.swipeFavoriteLabel,
                                 tint = if (isFav) MaterialTheme.colorScheme.primary
                                 else onBg.copy(alpha = 0.85f),
                             )
@@ -335,7 +355,7 @@ fun NowPlayingScreen(
                         )
                     }
 
-                    Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
+                    Spacer(Modifier.height(if (compact) 4.dp else 14.dp))
 
                     Row(
                         Modifier.fillMaxWidth(),
@@ -353,12 +373,12 @@ fun NowPlayingScreen(
                                 painterResource(R.drawable.ic_skip_previous),
                                 contentDescription = "Previous track",
                                 tint = onBg.copy(alpha = if (state.hasPrev) 1f else 0.3f),
-                                modifier = Modifier.size(if (compact) 26.dp else 30.dp),
+                                modifier = Modifier.size(if (compact) 24.dp else 30.dp),
                             )
                         }
                         SeekStepButton(
                             seconds = -15,
-                            sizeDp = if (compact) 44.dp else 50.dp,
+                            sizeDp = if (compact) 40.dp else 50.dp,
                             onClick = { repo.seekRelative(-15_000L) },
                             contentDescription = "Rewind 15 seconds",
                             modifier = Modifier.testTag("now_playing_rew15"),
@@ -370,7 +390,7 @@ fun NowPlayingScreen(
                             shadowElevation = 8.dp,
                             onClick = { repo.togglePlayPause() },
                             modifier = Modifier
-                                .size(if (compact) 56.dp else 68.dp)
+                                .size(if (compact) 52.dp else 68.dp)
                                 .testTag("now_playing_play_pause"),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -381,14 +401,14 @@ fun NowPlayingScreen(
                                     ),
                                     contentDescription = if (state.isPlaying) "Pause" else "Play",
                                     tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(if (compact) 30.dp else 36.dp),
+                                    modifier = Modifier.size(if (compact) 28.dp else 36.dp),
                                 )
                             }
                         }
 
                         SeekStepButton(
                             seconds = 30,
-                            sizeDp = if (compact) 44.dp else 50.dp,
+                            sizeDp = if (compact) 40.dp else 50.dp,
                             onClick = { repo.seekRelative(30_000L) },
                             contentDescription = "Forward 30 seconds",
                             modifier = Modifier.testTag("now_playing_fwd30"),
@@ -404,12 +424,12 @@ fun NowPlayingScreen(
                                 painterResource(R.drawable.ic_skip_next),
                                 contentDescription = "Next track",
                                 tint = onBg.copy(alpha = if (state.hasNext) 1f else 0.3f),
-                                modifier = Modifier.size(if (compact) 26.dp else 30.dp),
+                                modifier = Modifier.size(if (compact) 24.dp else 30.dp),
                             )
                         }
                     }
 
-                    Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
+                    Spacer(Modifier.height(if (compact) 4.dp else 12.dp))
 
                     Row(
                         Modifier.fillMaxWidth(),
@@ -420,6 +440,7 @@ fun NowPlayingScreen(
                             iconRes = R.drawable.ic_shuffle,
                             label = s.shuffleDesc,
                             active = state.shuffleEnabled,
+                            compact = compact,
                             onClick = { repo.toggleShuffle(allTracks ?: emptyList()) },
                             modifier = Modifier.testTag("now_playing_shuffle"),
                         )
@@ -439,17 +460,18 @@ fun NowPlayingScreen(
                             iconRes = repIcon,
                             label = repLabel,
                             active = repActive,
+                            compact = compact,
                             onClick = { repo.cycleRepeatMode() },
                             modifier = Modifier.testTag("now_playing_repeat"),
                         )
                     }
                 }
 
-                Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
+                Spacer(Modifier.height(if (compact) 6.dp else 16.dp))
 
                 Column(
                     Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
                 ) {
                     Row(
                         Modifier.fillMaxWidth(),
@@ -599,8 +621,8 @@ fun NowPlayingScreen(
                         ) {
                             val artSize = min(
                                 maxWidth * 0.78f,
-                                (maxHeight - 82.dp).coerceAtLeast(100.dp),
-                            ).coerceAtMost(230.dp)
+                                (maxHeight - 88.dp).coerceAtLeast(96.dp),
+                            ).coerceAtMost(236.dp)
                             Column(
                                 Modifier
                                     .fillMaxWidth()
@@ -623,12 +645,14 @@ fun NowPlayingScreen(
                                     )
                                     artworkCard(Modifier.size(artSize))
                                 }
-                                Spacer(Modifier.height(10.dp))
+                                Spacer(Modifier.height(8.dp))
                                 Text(
                                     state.title.ifBlank { "—" },
-                                    style = MaterialTheme.typography.titleLarge,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
-                                    softWrap = true,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                     textAlign = TextAlign.Center,
                                     color = onBg,
                                 )
@@ -638,7 +662,8 @@ fun NowPlayingScreen(
                                         state.artist,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = onMuted,
-                                        softWrap = true,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         textAlign = TextAlign.Center,
                                     )
                                 }
@@ -737,6 +762,7 @@ private fun ModeTogglePill(
     active: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     Surface(
         onClick = onClick,
@@ -751,7 +777,10 @@ private fun ModeTogglePill(
         modifier = modifier.minimumInteractiveComponentSize(),
     ) {
         Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            Modifier.padding(
+                horizontal = if (compact) 12.dp else 14.dp,
+                vertical = if (compact) 6.dp else 8.dp,
+            ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -814,7 +843,7 @@ private fun PlayerActionTile(
         Column(
             Modifier.padding(
                 horizontal = 6.dp,
-                vertical = if (compact) 5.dp else 8.dp,
+                vertical = if (compact) 4.dp else 8.dp,
             ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
@@ -823,9 +852,9 @@ private fun PlayerActionTile(
                 painterResource(iconRes),
                 contentDescription = label,
                 tint = fg,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(if (compact) 18.dp else 20.dp),
             )
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
             Text(
                 text = label,
                 color = fg,

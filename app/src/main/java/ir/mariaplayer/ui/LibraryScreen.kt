@@ -11,6 +11,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,6 +33,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -63,6 +67,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,8 +85,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.session.MediaController
+import ir.mariaplayer.FolderInfo
 import ir.mariaplayer.MariaUiState
 import ir.mariaplayer.R
+import ir.mariaplayer.comparatorFor
 import ir.mariaplayer.data.Collection
 import ir.mariaplayer.data.CollectionRepository
 import ir.mariaplayer.data.SortMode
@@ -116,7 +123,7 @@ fun LibraryScreen(
     onNowPlayingExpand: () -> Unit,
     onSelectCollection: (Collection) -> Unit,
     onAddCollection: () -> Unit,
-    onEditCollection: (Collection) -> Unit,
+    onLongPressCollection: (Collection) -> Unit,
     onDeleteRequest: (Track) -> Unit,
     onPermanentDeleteRequest: (Track) -> Unit,
     onRestoreRequest: (Track) -> Unit,
@@ -124,7 +131,9 @@ fun LibraryScreen(
     onEmptyTrash: () -> Unit,
     onBulkTrash: (List<Long>) -> Unit,
     onToggleFavorite: (Track) -> Unit,
+    onFavoriteLongClick: (Track) -> Unit,
     onActiveTrackFavoriteClick: (Track) -> Unit,
+    onActiveTrackFavoriteLongClick: (Track) -> Unit,
     onShareTracks: (List<Track>) -> Unit,
 ) {
     val s = LocalStrings.current
@@ -479,7 +488,8 @@ fun LibraryScreen(
                                     Text(
                                         s.appName,
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        style = MaterialTheme.typography.titleLarge,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontSize = 18.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -494,18 +504,59 @@ fun LibraryScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
                         },
                         actions = {
                             if (!searchActive) {
-                                val iconSz = Modifier.size(21.dp)
-                                IconButton(
-                                    onClick = { searchActive = true },
+                                val iconSz = Modifier.size(20.dp)
+                                if (!uiState.scanning && !isTrashTab) {
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .width(40.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onToggleFolderView(!uiState.folderViewEnabled) }
+                                            .testTag("folder_view_toggle"),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (uiState.folderViewEnabled) {
+                                                        MaterialTheme.colorScheme.primaryContainer
+                                                    } else {
+                                                        Color.Transparent
+                                                    }
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                painterResource(R.drawable.ic_folder),
+                                                contentDescription = s.folderViewToggleDesc,
+                                                tint = if (uiState.folderViewEnabled) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                },
+                                                modifier = iconSz,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Box(
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
+                                        .width(40.dp)
+                                        .clip(CircleShape)
+                                        .clickable { searchActive = true }
                                         .testTag("search_button"),
+                                    contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         painterResource(R.drawable.ic_search),
@@ -516,11 +567,14 @@ fun LibraryScreen(
                                 }
 
                                 Box {
-                                    IconButton(
-                                        onClick = { sortMenuOpen = true },
+                                    Box(
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
+                                            .width(40.dp)
+                                            .clip(CircleShape)
+                                            .clickable { sortMenuOpen = true }
                                             .testTag("sort_button"),
+                                        contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(
                                             painterResource(R.drawable.ic_sort),
@@ -570,15 +624,18 @@ fun LibraryScreen(
                                     }
                                 }
 
-                                IconButton(
-                                    onClick = onShuffleClick,
+                                Box(
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
+                                        .width(40.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onShuffleClick)
                                         .testTag("shuffle_button"),
+                                    contentAlignment = Alignment.Center,
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(34.dp)
+                                            .size(32.dp)
                                             .clip(CircleShape)
                                             .background(
                                                 if (uiState.playback.shuffleEnabled) {
@@ -603,11 +660,14 @@ fun LibraryScreen(
                                 }
 
                                 Box {
-                                    IconButton(
-                                        onClick = { toolsMenuOpen = true },
+                                    Box(
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
+                                            .width(40.dp)
+                                            .clip(CircleShape)
+                                            .clickable { toolsMenuOpen = true }
                                             .testTag("tools_button"),
+                                        contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(
                                             painterResource(R.drawable.ic_settings),
@@ -673,6 +733,7 @@ fun LibraryScreen(
                         activeArt = uiState.activeArt,
                         isFavorite = activeTrack?.id?.let { it in uiState.favorites } == true,
                         onFavoriteClick = activeTrack?.let { t -> { onActiveTrackFavoriteClick(t) } },
+                        onFavoriteLongClick = activeTrack?.let { t -> { onActiveTrackFavoriteLongClick(t) } },
                         onShareClick = activeTrack?.let { t -> { onShareTracks(listOf(t)) } },
                         onDeleteClick = activeTrack?.let { t -> { onDeleteRequest(t) } },
                     )
@@ -714,13 +775,100 @@ fun LibraryScreen(
                 }
             }
 
-            val listContentBlock: @Composable (Modifier) -> Unit = { listContainerModifier ->
-                Box(listContainerModifier.fillMaxWidth()) {
+            val renderCollectionPage: @Composable (Collection, Boolean) -> Unit = { pageColl, isCurrentPage ->
+                val pageIsTrash = pageColl.id == CollectionRepository.TRASH_ID
+                val pageOpenFolder = if (isCurrentPage) uiState.openFolderName else null
+                val pageFolderView = uiState.folderViewEnabled && !pageIsTrash
+
+                val previewPool = remember(
+                    isCurrentPage,
+                    pageColl,
+                    uiState.tracks,
+                    uiState.collections,
+                    uiState.trashedIds,
+                    uiState.blacklistedIds,
+                    uiState.ruleEvalContext,
+                ) {
+                    if (isCurrentPage) null else {
+                        val all = uiState.tracks ?: return@remember null
+                        val excludedAll = CollectionRepository.computeExcludedIds(
+                            all, uiState.collections, uiState.trashedIds, uiState.blacklistedIds, uiState.ruleEvalContext,
+                        )
+                        val ownExcl = when {
+                            pageColl.id == CollectionRepository.ALL_ID -> emptySet()
+                            pageColl.excludeFromOthers -> {
+                                val ownIds = CollectionRepository.resolveTracks(
+                                    all, pageColl, uiState.trashedIds, uiState.blacklistedIds, emptySet(), uiState.ruleEvalContext,
+                                ).mapTo(HashSet()) { it.id }
+                                excludedAll - ownIds
+                            }
+                            else -> excludedAll
+                        }
+                        CollectionRepository.resolveTracks(
+                            all, pageColl, uiState.trashedIds, uiState.blacklistedIds, ownExcl, uiState.ruleEvalContext,
+                        )
+                    }
+                }
+
+                val pageFolders: List<FolderInfo> = if (isCurrentPage) {
+                    uiState.folderItems
+                } else {
+                    remember(previewPool, uiState.query) {
+                        val pool = previewPool ?: return@remember emptyList()
+                        val q = uiState.query.trim().lowercase()
+                        pool.asSequence()
+                            .filter { t ->
+                                t.folder.isNotEmpty() && (
+                                    q.isEmpty() ||
+                                        t.title.lowercase().contains(q) ||
+                                        t.artist?.lowercase()?.contains(q) == true ||
+                                        t.album?.lowercase()?.contains(q) == true ||
+                                        t.filename.lowercase().contains(q) ||
+                                        t.folder.lowercase().contains(q)
+                                    )
+                            }
+                            .groupBy { it.folder }
+                            .map { (name, list) ->
+                                FolderInfo(
+                                    name = name,
+                                    trackCount = list.size,
+                                    totalDurationMs = list.sumOf { it.durationMs.coerceAtLeast(0L) },
+                                    trackIds = list.mapTo(HashSet(list.size)) { it.id },
+                                )
+                            }
+                            .sortedWith { a, b -> a.name.compareTo(b.name, ignoreCase = true) }
+                    }
+                }
+
+                val pageTracks: List<Track>? = if (isCurrentPage) {
+                    uiState.visibleTracks
+                } else {
+                    remember(previewPool, uiState.query, uiState.sortMode, uiState.sortAscending) {
+                        val pool = previewPool ?: return@remember null
+                        val q = uiState.query.trim().lowercase()
+                        val cmp = comparatorFor(uiState.sortMode, uiState.sortAscending)
+                        pool.asSequence()
+                            .filter { t ->
+                                q.isEmpty() ||
+                                    t.title.lowercase().contains(q) ||
+                                    t.artist?.lowercase()?.contains(q) == true ||
+                                    t.album?.lowercase()?.contains(q) == true ||
+                                    t.filename.lowercase().contains(q) ||
+                                    t.folder.lowercase().contains(q)
+                            }
+                            .sortedWith(cmp)
+                            .toList()
+                    }
+                }
+
+                val pageTrackListState = if (isCurrentPage) listState else rememberLazyListState()
+                val pageFolderListState = if (isCurrentPage) folderListState else rememberLazyListState()
+
+                Box(Modifier.fillMaxSize()) {
                     when {
                         uiState.scanning -> ScanningStateView(s.scanningLibrary)
-                        uiState.folderViewEnabled && uiState.openFolderName == null -> {
-                            val folders = uiState.folderItems
-                            if (folders.isEmpty()) {
+                        pageFolderView && pageOpenFolder == null -> {
+                            if (pageFolders.isEmpty()) {
                                 EmptyStateView(
                                     iconRes = if (uiState.query.isNotBlank()) R.drawable.ic_search else R.drawable.ic_folder,
                                     message = if (uiState.query.isNotBlank()) {
@@ -738,7 +886,7 @@ fun LibraryScreen(
                                 )
                             } else {
                                 LazyColumn(
-                                    state = folderListState,
+                                    state = pageFolderListState,
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(
                                         start = 12.dp,
@@ -748,7 +896,7 @@ fun LibraryScreen(
                                     ),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    items(folders, key = { it.name }) { folder ->
+                                    items(pageFolders, key = { it.name }) { folder ->
                                         val activeTrack = uiState.activeTrack
                                         val isActiveFolder = activeTrack != null &&
                                             activeTrack.folder.isNotEmpty() &&
@@ -862,10 +1010,11 @@ fun LibraryScreen(
                                                         },
                                                         softWrap = true,
                                                     )
-                                                    if (isActiveFolder && activeTrack != null) {
+                                                    val folderActiveTitle = if (isActiveFolder) activeTrack?.title else null
+                                                    if (folderActiveTitle != null) {
                                                         Spacer(Modifier.height(3.dp))
                                                         Text(
-                                                            "♪ ${activeTrack.title}",
+                                                            "♪ $folderActiveTitle",
                                                             style = MaterialTheme.typography.labelMedium,
                                                             fontWeight = FontWeight.SemiBold,
                                                             color = MaterialTheme.colorScheme.primary,
@@ -906,27 +1055,27 @@ fun LibraryScreen(
                                 }
                             }
                         }
-                        visible.isNullOrEmpty() -> {
-                            val isFavTab = uiState.selectedCollectionId == CollectionRepository.FAVORITES_ID
+                        pageTracks.isNullOrEmpty() -> {
+                            val isFavTab = pageColl.id == CollectionRepository.FAVORITES_ID
                             val msg = when {
                                 uiState.tracks.isNullOrEmpty() -> s.noAudioFound
                                 uiState.query.isNotBlank() -> s.noSearchResults(uiState.query)
                                 isFavTab -> s.noFavoritesYet
-                                isTrashTab -> s.trashEmpty
-                                uiState.openFolderName != null -> s.noTracksInFolder(uiState.openFolderName)
+                                pageIsTrash -> s.trashEmpty
+                                pageOpenFolder != null -> s.noTracksInFolder(pageOpenFolder)
                                 else -> s.noMatchingTracks
                             }
                             val emptyIcon = when {
                                 uiState.query.isNotBlank() -> R.drawable.ic_search
                                 isFavTab -> R.drawable.ic_favorite_border
-                                isTrashTab -> R.drawable.ic_delete
-                                uiState.openFolderName != null -> R.drawable.ic_folder
+                                pageIsTrash -> R.drawable.ic_delete
+                                pageOpenFolder != null -> R.drawable.ic_folder
                                 else -> R.drawable.ic_playlist
                             }
                             Column(Modifier.fillMaxSize()) {
-                                if (uiState.folderViewEnabled && uiState.openFolderName != null) {
+                                if (pageFolderView && pageOpenFolder != null) {
                                     OpenFolderHeader(
-                                        folderName = uiState.openFolderName,
+                                        folderName = pageOpenFolder,
                                         trackCount = 0,
                                         onBack = { onOpenFolder(null) },
                                     )
@@ -946,16 +1095,16 @@ fun LibraryScreen(
                         }
                         else -> {
                             Column(Modifier.fillMaxSize()) {
-                                if (uiState.folderViewEnabled && uiState.openFolderName != null) {
+                                if (pageFolderView && pageOpenFolder != null) {
                                     OpenFolderHeader(
-                                        folderName = uiState.openFolderName,
-                                        trackCount = visible.size,
+                                        folderName = pageOpenFolder,
+                                        trackCount = pageTracks.size,
                                         onBack = { onOpenFolder(null) },
                                     )
                                 }
 
                                 Box(Modifier.fillMaxWidth().weight(1f)) {
-                                    val sections = remember(visible, uiState.sortMode) {
+                                    val sections = remember(pageTracks, uiState.sortMode) {
                                         if (uiState.sortMode in setOf(
                                                 SortMode.RECENT, SortMode.DURATION, SortMode.SIZE
                                             )
@@ -971,7 +1120,7 @@ fun LibraryScreen(
                                                 else -> { _ -> '#' }
                                             }
                                             val firsts = LinkedHashMap<Char, Int>()
-                                            visible.forEachIndexed { idx, t ->
+                                            pageTracks.forEachIndexed { idx, t ->
                                                 val c = keyOf(t)
                                                 if (!firsts.containsKey(c)) firsts[c] = idx
                                             }
@@ -984,7 +1133,7 @@ fun LibraryScreen(
                                     val disp = uiState.listDisplayPrefs
 
                                     LazyColumn(
-                                        state = listState,
+                                        state = pageTrackListState,
                                         modifier = Modifier.fillMaxSize(),
                                         contentPadding = PaddingValues(
                                             start = 12.dp,
@@ -994,7 +1143,7 @@ fun LibraryScreen(
                                         ),
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        items(visible, key = { it.id }) { t ->
+                                        items(pageTracks, key = { it.id }) { t ->
                                             val isActive = t.id == uiState.playback.trackId
                                             val subtitle = remember(t, disp) {
                                                 buildList {
@@ -1011,11 +1160,12 @@ fun LibraryScreen(
                                                 subtitle = subtitle,
                                                 isFavorite = t.id in uiState.favorites,
                                                 onFavClick = { onToggleFavorite(t) },
+                                                onFavLongClick = { onFavoriteLongClick(t) },
                                                 onDeleteClick = {
-                                                    if (isTrashTab) onPermanentDeleteRequest(t) else onDeleteRequest(t)
+                                                    if (pageIsTrash) onPermanentDeleteRequest(t) else onDeleteRequest(t)
                                                 },
-                                                deleteIsPermanent = isTrashTab,
-                                                restoreMode = isTrashTab,
+                                                deleteIsPermanent = pageIsTrash,
+                                                restoreMode = pageIsTrash,
                                                 onRestoreClick = { onRestoreRequest(t) },
                                                 onClick = {
                                                     if (selectionMode) {
@@ -1049,7 +1199,7 @@ fun LibraryScreen(
 
                                     AlphabetIndex(
                                         sections = sections,
-                                        onLetterSelected = { index -> scope.launch { listState.scrollToItem(index) } },
+                                        onLetterSelected = { index -> scope.launch { pageTrackListState.scrollToItem(index) } },
                                         onLetterChange = { bubbleLetter = it },
                                         modifier = Modifier.align(Alignment.CenterEnd),
                                     )
@@ -1084,14 +1234,77 @@ fun LibraryScreen(
                             }
                         }
                     }
+                }
+            }
 
+            val selectedCollIdx = remember(uiState.collections, uiState.selectedCollectionId) {
+                uiState.collections.indexOfFirst { it.id == uiState.selectedCollectionId }.coerceAtLeast(0)
+            }
+            val pagerState = rememberPagerState(
+                initialPage = selectedCollIdx,
+                pageCount = { uiState.collections.size.coerceAtLeast(1) },
+            )
+            var syncedCollectionId by remember { mutableStateOf(uiState.selectedCollectionId) }
+            var pagerInitialized by remember { mutableStateOf(false) }
+
+            LaunchedEffect(uiState.selectedCollectionId, uiState.collections) {
+                if (uiState.collections.isEmpty()) return@LaunchedEffect
+                val targetIdx = uiState.collections.indexOfFirst { it.id == uiState.selectedCollectionId }
+                if (targetIdx < 0) return@LaunchedEffect
+                if (!pagerInitialized || uiState.selectedCollectionId != syncedCollectionId) {
+                    syncedCollectionId = uiState.selectedCollectionId
+                    if (!pagerInitialized || !uiState.navRestored) {
+                        pagerState.scrollToPage(targetIdx)
+                    } else if (pagerState.currentPage != targetIdx) {
+                        pagerState.animateScrollToPage(targetIdx)
+                    }
+                    pagerInitialized = true
+                }
+            }
+
+            LaunchedEffect(pagerState, uiState.collections) {
+                snapshotFlow { pagerState.settledPage }.collect { page ->
+                    val coll = uiState.collections.getOrNull(page) ?: return@collect
+                    if (coll.id != syncedCollectionId) {
+                        syncedCollectionId = coll.id
+                        onSelectCollection(coll)
+                    }
+                }
+            }
+
+            val listContentBlock: @Composable (Modifier) -> Unit = { listContainerModifier ->
+                Box(listContainerModifier.fillMaxWidth()) {
+                    if (uiState.collections.isEmpty()) {
+                        val fallbackColl = Collection(
+                            id = uiState.selectedCollectionId,
+                            label = s.allTabLabel,
+                            rule = ir.mariaplayer.data.CollectionRule.All,
+                        )
+                        renderCollectionPage(fallbackColl, true)
+                    } else {
+                        HorizontalPager(
+                            state = pagerState,
+                            userScrollEnabled = !selectionMode,
+                            key = { page -> uiState.collections.getOrNull(page)?.id ?: page },
+                            modifier = Modifier.fillMaxSize(),
+                        ) { page ->
+                            val pageColl = uiState.collections.getOrNull(page)
+                            if (pageColl != null) {
+                                renderCollectionPage(pageColl, pageColl.id == uiState.selectedCollectionId)
+                            }
+                        }
+                    }
+
+                    val hasAlphaIndex = uiState.sortMode !in setOf(
+                        SortMode.RECENT, SortMode.DURATION, SortMode.SIZE
+                    ) && (!uiState.folderViewEnabled || uiState.openFolderName != null) && !visible.isNullOrEmpty()
                     androidx.compose.animation.AnimatedVisibility(
                         visible = uiState.lyricsAlert != null,
                         enter = fadeIn(),
                         exit = fadeOut(),
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(end = 14.dp, bottom = 12.dp),
+                            .padding(end = if (hasAlphaIndex) 34.dp else 14.dp, bottom = 12.dp),
                     ) {
                         Surface(
                             shape = RoundedCornerShape(22.dp),
@@ -1140,8 +1353,6 @@ fun LibraryScreen(
                 }
             }
 
-            val showFolderToggle = !uiState.scanning && !isTrashTab
-
             if (isLandscape) {
                 Row(
                     Modifier
@@ -1155,12 +1366,9 @@ fun LibraryScreen(
                                 selectedId = uiState.selectedCollectionId,
                                 onSelect = onSelectCollection,
                                 onAdd = onAddCollection,
-                                onLongPress = onEditCollection,
+                                onLongPress = onLongPressCollection,
                                 onManageTabs = onOpenManageTabs,
                                 counts = uiState.collectionCounts,
-                                showFolderToggle = showFolderToggle,
-                                folderViewEnabled = uiState.folderViewEnabled,
-                                onToggleFolderView = onToggleFolderView,
                             )
                             if (isTrashTab && !visible.isNullOrEmpty()) {
                                 trashBannerBlock()
@@ -1183,6 +1391,7 @@ fun LibraryScreen(
                             activeArt = uiState.activeArt,
                             isFavorite = activeTrack?.id?.let { it in uiState.favorites } == true,
                             onFavoriteClick = activeTrack?.let { t -> { onActiveTrackFavoriteClick(t) } },
+                            onFavoriteLongClick = activeTrack?.let { t -> { onActiveTrackFavoriteLongClick(t) } },
                             onShareClick = activeTrack?.let { t -> { onShareTracks(listOf(t)) } },
                             onDeleteClick = activeTrack?.let { t -> { onDeleteRequest(t) } },
                             modifier = Modifier.weight(0.90f).fillMaxHeight(),
@@ -1193,12 +1402,9 @@ fun LibraryScreen(
                             selectedId = uiState.selectedCollectionId,
                             onSelect = onSelectCollection,
                             onAdd = onAddCollection,
-                            onLongPress = onEditCollection,
+                            onLongPress = onLongPressCollection,
                             onManageTabs = onOpenManageTabs,
                             counts = uiState.collectionCounts,
-                            showFolderToggle = showFolderToggle,
-                            folderViewEnabled = uiState.folderViewEnabled,
-                            onToggleFolderView = onToggleFolderView,
                             modifier = Modifier
                                 .weight(0.66f)
                                 .widthIn(min = 190.dp, max = 260.dp)
@@ -1233,12 +1439,9 @@ fun LibraryScreen(
                         selectedId = uiState.selectedCollectionId,
                         onSelect = onSelectCollection,
                         onAdd = onAddCollection,
-                        onLongPress = onEditCollection,
+                        onLongPress = onLongPressCollection,
                         onManageTabs = onOpenManageTabs,
                         counts = uiState.collectionCounts,
-                        showFolderToggle = showFolderToggle,
-                        folderViewEnabled = uiState.folderViewEnabled,
-                        onToggleFolderView = onToggleFolderView,
                     )
 
                     if (isTrashTab && !visible.isNullOrEmpty()) {

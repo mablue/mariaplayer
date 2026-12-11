@@ -3,6 +3,7 @@ package ir.mariaplayer.playback
 import android.content.Context
 import android.os.Bundle
 import android.os.SystemClock
+import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -16,6 +17,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import ir.mariaplayer.data.PlaybackPrefs
 import ir.mariaplayer.data.ResumeState
@@ -61,6 +63,7 @@ data class PlaybackSnapshot(
 
 val LocalPlaybackRepository = compositionLocalOf<PlaybackRepository?> { null }
 
+@OptIn(UnstableApi::class)
 class PlaybackRepository(private val context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -88,6 +91,12 @@ class PlaybackRepository(private val context: Context) {
     private var sleepEndOfTrack: Boolean = false
     private var restoredVolumeAfterFade = true
 
+    private var playSessionTrackId: Long? = null
+    private var playSessionTrackDurMs: Long = 0L
+    private var playSessionCounted: Boolean = false
+    private var playSessionActiveMs: Long = 0L
+    private var lastTickClockMs: Long = 0L
+
     fun bind(newController: MediaController) {
         if (controller === newController) return
         unbind()
@@ -99,6 +108,7 @@ class PlaybackRepository(private val context: Context) {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 val c = controller ?: return
                 prevPositionMs = c.currentPosition
+                lastTickClockMs = if (isPlaying) SystemClock.elapsedRealtime() else 0L
                 updateSnapshot(c)
                 persistPause(c)
             }
@@ -204,6 +214,7 @@ class PlaybackRepository(private val context: Context) {
                 }
 
                 PlaybackDiagnostics.pollerTicks.incrementAndGet()
+                trackPlayProgress(c)
                 updateSnapshot(c)
                 persistTick(c)
             }
@@ -579,6 +590,11 @@ class PlaybackRepository(private val context: Context) {
             Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
             Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> {
                 if (oldId != null) {
+                    if (!playSessionCounted || playSessionTrackId != oldId) {
+                        playSessionTrackId = oldId
+                        playSessionCounted = true
+                        saveScope.launch { PlaybackPrefs.recordPlay(context, oldId) }
+                    }
                     saveScope.launch { PlaybackPrefs.clearPosition(context, oldId) }
                 }
                 c.currentMediaItem?.mediaId?.toLongOrNull()?.let { freshId ->
@@ -586,12 +602,25 @@ class PlaybackRepository(private val context: Context) {
                 }
             }
             Player.MEDIA_ITEM_TRANSITION_REASON_SEEK -> {
-                if (oldId != null && oldPos > 1_000L) {
-                    saveScope.launch { PlaybackPrefs.savePosition(context, oldId, oldPos) }
+                if (oldId != null) {
+                    val dur = if (playSessionTrackId == oldId) playSessionTrackDurMs else 0L
+                    if (playSessionTrackId == oldId && !playSessionCounted && playSessionActiveMs in 1_200L..15_000L && (dur <= 0L || dur > 25_000L)) {
+                        saveScope.launch { PlaybackPrefs.recordSkip(context, oldId) }
+                    }
+                    if (oldPos > 1_000L) {
+                        saveScope.launch { PlaybackPrefs.savePosition(context, oldId, oldPos) }
+                    }
                 }
             }
         }
         val newId = c.currentMediaItem?.mediaId?.toLongOrNull()
+        if (newId != oldId) {
+            playSessionTrackId = newId
+            playSessionTrackDurMs = c.currentMediaItem?.mediaMetadata?.extras?.getLong("durationMs") ?: 0L
+            playSessionCounted = false
+            playSessionActiveMs = 0L
+            lastTickClockMs = if (c.isPlaying) SystemClock.elapsedRealtime() else 0L
+        }
         val metaDur = c.currentMediaItem?.mediaMetadata?.extras?.getLong("durationMs") ?: 0L
         val curDur = c.duration.coerceAtLeast(0L)
         if (newId != null && newId != oldId && !isResumeSeekPending(newId)) {
@@ -636,10 +665,46 @@ class PlaybackRepository(private val context: Context) {
             }
             Player.STATE_ENDED -> {
                 prevPositionMs = 0L
+                if (!playSessionCounted || playSessionTrackId != tid) {
+                    playSessionTrackId = tid
+                    playSessionCounted = true
+                    saveScope.launch { PlaybackPrefs.recordPlay(context, tid) }
+                }
                 saveScope.launch {
                     PlaybackPrefs.clearPosition(context, tid)
                     PlaybackPrefs.save(context, tid, 0L)
                 }
+            }
+        }
+    }
+
+    private fun trackPlayProgress(c: MediaController) {
+        if (!c.isPlaying) {
+            lastTickClockMs = 0L
+            return
+        }
+        val tid = c.currentMediaItem?.mediaId?.toLongOrNull() ?: return
+        if (isResumeSeekPending(tid)) return
+        val now = SystemClock.elapsedRealtime()
+        val dur = c.duration.coerceAtLeast(0L)
+        if (playSessionTrackId != tid) {
+            playSessionTrackId = tid
+            playSessionTrackDurMs = dur
+            playSessionCounted = false
+            playSessionActiveMs = 0L
+            lastTickClockMs = now
+            return
+        }
+        if (dur > 0L) playSessionTrackDurMs = dur
+        if (lastTickClockMs > 0L) {
+            playSessionActiveMs += (now - lastTickClockMs).coerceIn(0L, 2_000L)
+        }
+        lastTickClockMs = now
+        if (!playSessionCounted) {
+            val thresholdMs = if (dur in 1L..20_000L) (dur / 3L).coerceAtLeast(2_500L) else 6_000L
+            if (playSessionActiveMs >= thresholdMs) {
+                playSessionCounted = true
+                saveScope.launch { PlaybackPrefs.recordPlay(context, tid) }
             }
         }
     }

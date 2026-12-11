@@ -387,8 +387,19 @@ object CollectionRepository {
     }
 
     /**
-     * Atomically adds trackIds to targetId and (if sourceId is a non-All, non-Trash collection
-     * different from targetId) removes/excludes them from sourceId.
+     * Returns true when moving tracks from [sourceId] to [targetId] should remove/exclude
+     * them from [sourceId]. System lists (All, Favorites, Trash) are never stripped on move.
+     */
+    fun shouldMoveRemoveFromSource(sourceId: String?, targetId: String): Boolean {
+        if (sourceId == null) return false
+        if (targetId == ALL_ID || targetId == TRASH_ID || targetId == FAVORITES_ID) return false
+        if (sourceId == ALL_ID || sourceId == TRASH_ID || sourceId == FAVORITES_ID) return false
+        return sourceId != targetId
+    }
+
+    /**
+     * Atomically adds trackIds to targetId and (if [shouldMoveRemoveFromSource] holds)
+     * removes/excludes them from sourceId.
      */
     suspend fun moveTracks(
         context: Context,
@@ -397,9 +408,7 @@ object CollectionRepository {
         trackIds: Set<Long>,
     ) {
         if (targetId == ALL_ID || targetId == TRASH_ID || trackIds.isEmpty()) return
-        val effectiveSource = sourceId?.takeIf {
-            it != ALL_ID && it != TRASH_ID && it != targetId
-        }
+        val effectiveSource = if (shouldMoveRemoveFromSource(sourceId, targetId)) sourceId else null
         val now = System.currentTimeMillis()
         context.collectionStore.edit { p ->
             p[KEY] = encode(decode(p[KEY].orEmpty()).map { c ->
@@ -662,12 +671,25 @@ object CollectionRepository {
         }
     }
 
+    fun buildManualPlaylistTrackIds(collections: List<Collection>): Set<Long> {
+        val out = HashSet<Long>()
+        for (c in collections) {
+            if (c.id == ALL_ID || c.id == TRASH_ID) continue
+            (c.rule as? CollectionRule.Manual)?.let { out.addAll(it.trackIds) }
+            if (!c.isSystem && c.pinnedTrackIds.isNotEmpty()) {
+                out.addAll(c.pinnedTrackIds)
+            }
+        }
+        return out
+    }
+
     fun resolveTracks(
         allTracks: List<Track>,
         collection: Collection,
         trashedIds: Set<Long> = emptySet(),
         blacklistedIds: Set<Long> = emptySet(),
         excludeIds: Set<Long> = emptySet(),
+        evalContext: RuleEvalContext = RuleEvalContext.EMPTY,
     ): List<Track> {
         if (collection.id == TRASH_ID) {
             return allTracks.filter { it.id in trashedIds && it.id !in blacklistedIds }
@@ -694,7 +716,7 @@ object CollectionRepository {
                     primary + extras
                 }
             }
-            else -> allTracks.filter { collection.matchesWithOverrides(it) }
+            else -> allTracks.filter { collection.matchesWithOverrides(it, evalContext) }
         }
         // Precedence: Trash/Blacklist -> local excludedTrackIds -> user explicit include/pin -> excludeFromOthers.
         return base.filter { t ->
@@ -710,6 +732,7 @@ object CollectionRepository {
         collections: List<Collection>,
         trashedIds: Set<Long> = emptySet(),
         blacklistedIds: Set<Long> = emptySet(),
+        evalContext: RuleEvalContext = RuleEvalContext.EMPTY,
     ): Set<Long> {
         val partitions = collections.filter {
             it.excludeFromOthers && it.id != TRASH_ID && it.id != ALL_ID
@@ -728,7 +751,7 @@ object CollectionRepository {
                         primary + c.pinnedTrackIds.filter { it !in pSet }.mapNotNull { byId[it] }
                     }
                 }
-                else -> allTracks.filter { c.matchesWithOverrides(it) }
+                else -> allTracks.filter { c.matchesWithOverrides(it, evalContext) }
             }
             for (t in base) {
                 if (t.id !in trashedIds && t.id !in blacklistedIds && t.id !in c.excludedTrackIds) {
@@ -766,6 +789,37 @@ object CollectionRepository {
                 put("type", "pattern")
                 put("pattern", rule.pattern)
                 put("fields", JSONArray(rule.fields.map { it.name }))
+            }
+            is CollectionRule.Bitrate -> {
+                put("type", "bitrate")
+                if (rule.minKbps == null) put("minKbps", JSONObject.NULL) else put("minKbps", rule.minKbps)
+                if (rule.maxKbps == null) put("maxKbps", JSONObject.NULL) else put("maxKbps", rule.maxKbps)
+            }
+            is CollectionRule.Format -> {
+                put("type", "format")
+                put("formats", JSONArray(rule.formats.map { it.name }))
+            }
+            is CollectionRule.Year -> {
+                put("type", "year")
+                if (rule.minYear == null) put("minYear", JSONObject.NULL) else put("minYear", rule.minYear)
+                if (rule.maxYear == null) put("maxYear", JSONObject.NULL) else put("maxYear", rule.maxYear)
+            }
+            is CollectionRule.Genre -> {
+                put("type", "genre")
+                put("pattern", rule.pattern)
+            }
+            is CollectionRule.Script -> {
+                put("type", "script")
+                put("scripts", JSONArray(rule.scripts.map { it.name }))
+            }
+            is CollectionRule.Folder -> {
+                put("type", "folder")
+                put("folders", JSONArray(rule.folders.toList()))
+                put("exclude", rule.exclude)
+            }
+            is CollectionRule.TrackState -> {
+                put("type", "state")
+                put("kind", rule.kind.name)
             }
             is CollectionRule.And -> {
                 put("type", "and")
@@ -825,6 +879,48 @@ object CollectionRepository {
         "duration" -> CollectionRule.Duration(
             minMs = if (o.isNull("minMs")) null else o.getLong("minMs"),
             maxMs = if (o.isNull("maxMs")) null else o.getLong("maxMs"))
+        "bitrate" -> CollectionRule.Bitrate(
+            minKbps = if (o.isNull("minKbps")) null else o.getInt("minKbps"),
+            maxKbps = if (o.isNull("maxKbps")) null else o.getInt("maxKbps"),
+        )
+        "format" -> {
+            val arr = o.optJSONArray("formats") ?: JSONArray()
+            val set = mutableSetOf<CollectionRule.Format.AudioFormat>()
+            for (i in 0 until arr.length()) {
+                try { set += CollectionRule.Format.AudioFormat.valueOf(arr.getString(i)) } catch (_: Exception) {}
+            }
+            CollectionRule.Format(set)
+        }
+        "year" -> CollectionRule.Year(
+            minYear = if (o.isNull("minYear")) null else o.getInt("minYear"),
+            maxYear = if (o.isNull("maxYear")) null else o.getInt("maxYear"),
+        )
+        "genre" -> CollectionRule.Genre(pattern = o.optString("pattern", ""))
+        "script" -> {
+            val arr = o.optJSONArray("scripts") ?: JSONArray()
+            val set = mutableSetOf<CollectionRule.Script.TextScript>()
+            for (i in 0 until arr.length()) {
+                try { set += CollectionRule.Script.TextScript.valueOf(arr.getString(i)) } catch (_: Exception) {}
+            }
+            CollectionRule.Script(set)
+        }
+        "folder" -> {
+            val arr = o.optJSONArray("folders") ?: JSONArray()
+            val set = LinkedHashSet<String>(arr.length())
+            for (i in 0 until arr.length()) {
+                val f = arr.optString(i, "")
+                if (f.isNotBlank()) set += f
+            }
+            CollectionRule.Folder(folders = set, exclude = o.optBoolean("exclude", false))
+        }
+        "state" -> {
+            val kind = try {
+                CollectionRule.TrackState.StateKind.valueOf(o.optString("kind"))
+            } catch (_: Exception) {
+                CollectionRule.TrackState.StateKind.UNPLAYED
+            }
+            CollectionRule.TrackState(kind)
+        }
         "tempo", "energy", "brightness", "types" -> CollectionRule.Manual(emptyList())
         "pattern" -> {
             val arr = o.optJSONArray("fields") ?: JSONArray()

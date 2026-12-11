@@ -13,8 +13,10 @@ import ir.mariaplayer.data.CollectionRule
 import ir.mariaplayer.data.LibraryPrefs
 import ir.mariaplayer.data.LibraryScanner
 import ir.mariaplayer.data.ListDisplayPrefs
+import ir.mariaplayer.data.PlaybackHistory
 import ir.mariaplayer.data.PlaybackPrefs
 import ir.mariaplayer.data.QueryNormalizer
+import ir.mariaplayer.data.RuleEvalContext
 import ir.mariaplayer.data.SavedNavState
 import ir.mariaplayer.data.ScrollPos
 import ir.mariaplayer.data.SortMode
@@ -26,6 +28,7 @@ import ir.mariaplayer.i18n.EnglishStrings
 import ir.mariaplayer.i18n.stringsFor
 import ir.mariaplayer.lyrics.LyricsCache
 import ir.mariaplayer.lyrics.LyricsFetcher
+import ir.mariaplayer.lyrics.LyricsIndex
 import ir.mariaplayer.lyrics.LyricsProbeCache
 import ir.mariaplayer.playback.PlaybackRepository
 import kotlinx.coroutines.CompletableDeferred
@@ -96,6 +99,7 @@ data class MariaUiState(
     val navRestored: Boolean = false,
     val activeScreen: String = SavedNavState.SCREEN_LIBRARY,
     val lyricsFromNowPlaying: Boolean = false,
+    val ruleEvalContext: RuleEvalContext = RuleEvalContext.EMPTY,
 )
 
 private data class FilterParams(
@@ -123,6 +127,13 @@ private data class LibraryData(
     val blacklistedIds: Set<Long>,
 )
 
+private data class EvalSignals(
+    val history: PlaybackHistory = PlaybackHistory(),
+    val inProgressPositions: Map<Long, Long> = emptyMap(),
+    val bookmarkedIds: Set<Long> = emptySet(),
+    val lyricsIndex: LyricsIndex = LyricsIndex(),
+)
+
 private data class ComputedLibrary(
     val hasPermission: Boolean,
     val lib: LibraryData,
@@ -138,6 +149,7 @@ private data class ComputedLibrary(
     val folders: List<String>,
     val visibleTracks: List<Track>?,
     val collectionCounts: Map<String, Int>,
+    val evalContext: RuleEvalContext,
 )
 
 private data class AuxData(
@@ -218,11 +230,25 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         LibraryData(tracks, collections, trash, blacklist)
     }
 
+    private val evalSignalsFlow = combine(
+        PlaybackPrefs.observeHistory(app.applicationContext).distinctUntilChanged(),
+        PlaybackPrefs.observePositions(app.applicationContext)
+            .map { m -> m.filterValues { it > 1_000L }.mapValues { 2_000L } }
+            .distinctUntilChanged(),
+        BookmarkStore.observeAll(app.applicationContext)
+            .map { it.keys }
+            .distinctUntilChanged(),
+        LyricsCache.observeIndex(app.applicationContext).distinctUntilChanged(),
+    ) { history, inProgress, bookmarkedIds, lyricsIndex ->
+        EvalSignals(history, inProgress, bookmarkedIds, lyricsIndex)
+    }
+
     private val computedLibraryFlow = combine(
         hasPermissionFlow,
         libraryDataFlow,
         filterFlow,
-    ) { hasPerm, lib, filter ->
+        evalSignalsFlow,
+    ) { hasPerm, lib, filter, sig ->
         val tracks = lib.tracks
         val collections = lib.collections
         val trashed = lib.trashedIds
@@ -234,8 +260,20 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         val favorites = (collections.firstOrNull { it.id == CollectionRepository.FAVORITES_ID }
             ?.rule as? CollectionRule.Manual)?.trackIds?.toSet() ?: emptySet()
 
+        val evalCtx = RuleEvalContext(
+            playedIds = sig.history.playedIds,
+            playCounts = sig.history.playCounts,
+            skipCounts = sig.history.skipCounts,
+            savedPositions = sig.inProgressPositions,
+            favoriteIds = favorites,
+            bookmarkedIds = sig.bookmarkedIds,
+            anyLyricsIds = sig.lyricsIndex.anyIds,
+            syncedLyricsIds = sig.lyricsIndex.syncedIds,
+            manualPlaylistTrackIds = CollectionRepository.buildManualPlaylistTrackIds(collections),
+        )
+
         val excludedIds = if (tracks != null) {
-            CollectionRepository.computeExcludedIds(tracks, collections, trashed, blacklisted)
+            CollectionRepository.computeExcludedIds(tracks, collections, trashed, blacklisted, evalCtx)
         } else emptySet()
 
         val activeFolderFilter = if (filter.folderViewEnabled) {
@@ -249,7 +287,7 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
                 selectedColl?.id == CollectionRepository.ALL_ID -> emptySet()
                 selectedColl?.excludeFromOthers == true -> {
                     val ownIds = CollectionRepository.resolveTracks(
-                        tracks, selectedColl, trashed, blacklisted, emptySet()
+                        tracks, selectedColl, trashed, blacklisted, emptySet(), evalCtx
                     ).mapTo(HashSet()) { it.id }
                     excludedIds - ownIds
                 }
@@ -257,7 +295,7 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             selectedColl?.let {
-                CollectionRepository.resolveTracks(tracks, it, trashed, blacklisted, ownExcluded)
+                CollectionRepository.resolveTracks(tracks, it, trashed, blacklisted, ownExcluded, evalCtx)
             } ?: tracks.filter {
                 it.id !in trashed && it.id !in blacklisted
             }
@@ -299,14 +337,14 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
                     c.id == CollectionRepository.ALL_ID -> emptySet()
                     c.excludeFromOthers -> {
                         val ownIds = CollectionRepository.resolveTracks(
-                            tracks, c, trashed, blacklisted, emptySet()
+                            tracks, c, trashed, blacklisted, emptySet(), evalCtx
                         ).mapTo(HashSet()) { it.id }
                         excludedIds - ownIds
                     }
                     else -> excludedIds
                 }
                 c.id to CollectionRepository.resolveTracks(
-                    tracks, c, trashed, blacklisted, ownExcl
+                    tracks, c, trashed, blacklisted, ownExcl, evalCtx
                 ).size
             }
         }
@@ -334,6 +372,7 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             folders = folders,
             visibleTracks = visible,
             collectionCounts = counts,
+            evalContext = evalCtx,
         )
     }.flowOn(Dispatchers.Default)
 
@@ -393,6 +432,7 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             navRestored = settings.navRestored,
             activeScreen = settings.activeScreen,
             lyricsFromNowPlaying = settings.lyricsFromNowPlaying,
+            ruleEvalContext = comp.evalContext,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -571,21 +611,35 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         val blacklisted = CollectionRepository.observeBlacklistedIds(ctx).first()
         if (tid in blacklisted) return
 
+        val sig = evalSignalsFlow.first()
+        val favs = (collections.firstOrNull { it.id == CollectionRepository.FAVORITES_ID }
+            ?.rule as? CollectionRule.Manual)?.trackIds?.toSet() ?: emptySet()
+        val evalCtx = RuleEvalContext(
+            playedIds = sig.history.playedIds,
+            playCounts = sig.history.playCounts,
+            skipCounts = sig.history.skipCounts,
+            savedPositions = sig.inProgressPositions,
+            favoriteIds = favs,
+            bookmarkedIds = sig.bookmarkedIds,
+            anyLyricsIds = sig.lyricsIndex.anyIds,
+            syncedLyricsIds = sig.lyricsIndex.syncedIds,
+            manualPlaylistTrackIds = CollectionRepository.buildManualPlaylistTrackIds(collections),
+        )
         val selId = selectedCollectionIdFlow.value
         val selectedColl = collections.firstOrNull { it.id == selId }
-        val excludedIds = CollectionRepository.computeExcludedIds(allList, collections, trashed, blacklisted)
+        val excludedIds = CollectionRepository.computeExcludedIds(allList, collections, trashed, blacklisted, evalCtx)
         val inCollection = selectedColl?.let { coll ->
             val ownExcl = when {
                 coll.id == CollectionRepository.ALL_ID -> emptySet()
                 coll.excludeFromOthers -> {
                     val ownIds = CollectionRepository.resolveTracks(
-                        allList, coll, trashed, blacklisted, emptySet()
+                        allList, coll, trashed, blacklisted, emptySet(), evalCtx
                     ).mapTo(HashSet()) { it.id }
                     excludedIds - ownIds
                 }
                 else -> excludedIds
             }
-            CollectionRepository.resolveTracks(allList, coll, trashed, blacklisted, ownExcl)
+            CollectionRepository.resolveTracks(allList, coll, trashed, blacklisted, ownExcl, evalCtx)
         }
         val folderView = LibraryPrefs.observeFolderView(ctx).first()
         val openFolder = openFolderNameFlow.value.orEmpty()
