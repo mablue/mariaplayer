@@ -325,4 +325,43 @@ class CollectionFeaturesTest {
         assertFalse(CollectionRule.TrackState(CollectionRule.TrackState.StateKind.UNORGANIZED).matches(tPlayed, ctx))
         assertTrue(CollectionRule.TrackState(CollectionRule.TrackState.StateKind.RECENT_30_DAYS).matches(tRecent, ctx))
     }
+
+    @Test
+    fun compoundAndOrRulesEvaluateNestedCombinationsCorrectly() {
+        val favLowBitrate = Track(
+            id = 100L, title = "Old Classic", artist = "A", album = "B",
+            durationMs = 200_000L, contentUri = "content://media/100",
+            folder = "Music", filename = "old.mp3", sizeBytes = 1_000_000L,
+            dateAddedSec = 1_700_000_000L, bitrateKbps = 96,
+        )
+        val nonFavLowBitrate = favLowBitrate.copy(id = 101L, title = "Junk Clip")
+        val highSkipHiRes = favLowBitrate.copy(id = 102L, title = "Skipped Track", bitrateKbps = 320)
+
+        val ctx = RuleEvalContext(
+            favoriteIds = setOf(100L),
+            skipCounts = mapOf(102L to 4),
+            playCounts = mapOf(102L to 1),
+        )
+
+        // (Bitrate <= 127 AND NOT Favorite) OR HighSkip
+        val smartCleanup = CollectionRule.Or(
+            listOf(
+                CollectionRule.TrackState(CollectionRule.TrackState.StateKind.HIGH_SKIP),
+                CollectionRule.And(
+                    listOf(
+                        CollectionRule.Bitrate(maxKbps = 127),
+                        CollectionRule.Not(CollectionRule.TrackState(CollectionRule.TrackState.StateKind.IS_FAVORITE)),
+                    )
+                ),
+            )
+        )
+
+        assertFalse(smartCleanup.matches(favLowBitrate, ctx))
+        assertTrue(smartCleanup.matches(nonFavLowBitrate, ctx))
+        assertTrue(smartCleanup.matches(highSkipHiRes, ctx))
+
+        assertTrue(EnglishStrings.studio.presetTexts.containsKey("unplayed"))
+        assertTrue(PersianStrings.studio.presetTexts.containsKey("road"))
+        assertEquals("unplayed", CollectionRepository.UNPLAYED_ID)
+    }
 }

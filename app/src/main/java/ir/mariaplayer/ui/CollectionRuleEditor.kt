@@ -3,6 +3,7 @@ package ir.mariaplayer.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -58,24 +58,23 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ir.mariaplayer.R
 import ir.mariaplayer.data.CollectionRule
+import ir.mariaplayer.data.CollectionRule.Format.AudioFormat
+import ir.mariaplayer.data.CollectionRule.Script.TextScript
+import ir.mariaplayer.data.CollectionRule.TrackState.StateKind
 import ir.mariaplayer.data.RuleEvalContext
 import ir.mariaplayer.data.Track
 import ir.mariaplayer.i18n.AppStrings
 import ir.mariaplayer.i18n.LocalStrings
-import androidx.compose.foundation.clickable
 
 private data class SmartPreset(
-    val chipLabel: String,
-    val defaultName: String,
-    val combinator: String,
-    val conditions: List<CollectionRule>,
-)
-
-private val CURATED_EMOJIS = listOf(
-    "🎵", "🔥", "💎", "🎧", "🇮🇷", "🌍", "🆕", "🧹",
-    "🎙️", "📚", "📜", "🌙", "🚗", "🏋️", "⭐", "💔",
+    val id: String,
+    val emoji: String,
+    val title: String,
+    val description: String,
+    val rule: CollectionRule,
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -120,136 +119,15 @@ fun CollectionRuleEditor(
             .toList()
     }
 
-    val presets = remember(strings) {
-        listOf(
-            SmartPreset(
-                chipLabel = strings.studio.presetHiFiLabel,
-                defaultName = strings.studio.presetHiFiName,
-                combinator = "OR",
-                conditions = listOf(
-                    CollectionRule.Format(
-                        setOf(
-                            CollectionRule.Format.AudioFormat.FLAC_LOSSLESS,
-                            CollectionRule.Format.AudioFormat.WAV,
-                        )
-                    ),
-                    CollectionRule.Bitrate(minKbps = 320),
-                ),
-            ),
-            SmartPreset(
-                chipLabel = strings.studio.presetUnplayedLabel,
-                defaultName = strings.studio.presetUnplayedName,
-                combinator = "AND",
-                conditions = listOf(CollectionRule.TrackState(CollectionRule.TrackState.StateKind.UNPLAYED)),
-            ),
-            SmartPreset(
-                chipLabel = strings.studio.presetPersianLabel,
-                defaultName = strings.studio.presetPersianName,
-                combinator = "AND",
-                conditions = listOf(
-                    CollectionRule.Script(setOf(CollectionRule.Script.TextScript.PERSIAN_ARABIC)),
-                    CollectionRule.Duration(maxMs = 10 * 60_000L),
-                ),
-            ),
-            SmartPreset(
-                chipLabel = strings.studio.presetLatinLabel,
-                defaultName = strings.studio.presetLatinName,
-                combinator = "AND",
-                conditions = listOf(
-                    CollectionRule.Script(setOf(CollectionRule.Script.TextScript.LATIN)),
-                    CollectionRule.Duration(maxMs = 10 * 60_000L),
-                ),
-            ),
-            SmartPreset(
-                chipLabel = strings.studio.presetSyncedLyricsLabel,
-                defaultName = strings.studio.presetSyncedLyricsName,
-                combinator = "AND",
-                conditions = listOf(
-                    CollectionRule.TrackState(CollectionRule.TrackState.StateKind.HAS_LYRICS_SYNCED)
-                ),
-            ),
-            SmartPreset(
-                chipLabel = strings.studio.presetCleanupLabel,
-                defaultName = strings.studio.presetCleanupName,
-                combinator = "OR",
-                conditions = listOf(
-                    CollectionRule.Bitrate(maxKbps = 127),
-                    CollectionRule.TrackState(CollectionRule.TrackState.StateKind.HIGH_SKIP),
-                ),
-            ),
-            SmartPreset(
-                chipLabel = strings.studio.presetMissingTagsLabel,
-                defaultName = strings.studio.presetMissingTagsName,
-                combinator = "AND",
-                conditions = listOf(
-                    CollectionRule.TrackState(CollectionRule.TrackState.StateKind.MISSING_TAGS)
-                ),
-            ),
-            SmartPreset(
-                chipLabel = strings.studio.presetUnorganizedLabel,
-                defaultName = strings.studio.presetUnorganizedName,
-                combinator = "AND",
-                conditions = listOf(
-                    CollectionRule.TrackState(CollectionRule.TrackState.StateKind.UNORGANIZED)
-                ),
-            ),
-            SmartPreset(
-                chipLabel = strings.studio.presetInProgressLabel,
-                defaultName = strings.studio.presetInProgressName,
-                combinator = "AND",
-                conditions = listOf(
-                    CollectionRule.TrackState(CollectionRule.TrackState.StateKind.IN_PROGRESS)
-                ),
-            ),
-            SmartPreset(
-                chipLabel = strings.studio.presetRecent30Label,
-                defaultName = strings.studio.presetRecent30Name,
-                combinator = "AND",
-                conditions = listOf(
-                    CollectionRule.TrackState(CollectionRule.TrackState.StateKind.RECENT_30_DAYS)
-                ),
-            ),
-            SmartPreset(
-                chipLabel = strings.presetShort,
-                defaultName = strings.presetShort,
-                combinator = "OR",
-                conditions = listOf(CollectionRule.Duration(maxMs = 3 * 60_000L)),
-            ),
-            SmartPreset(
-                chipLabel = strings.presetPodcast,
-                defaultName = strings.presetPodcast,
-                combinator = "OR",
-                conditions = listOf(CollectionRule.Duration(minMs = 15 * 60_000L)),
-            ),
-            SmartPreset(
-                chipLabel = strings.presetRemix,
-                defaultName = strings.presetRemix,
-                combinator = "OR",
-                conditions = listOf(CollectionRule.Pattern("remix|live|acoustic|cover|unplugged")),
-            ),
-        )
-    }
+    val presets = remember(strings) { buildSmartPresets(strings) }
 
     var label by remember { mutableStateOf(initialLabel) }
-    var lastAutoPresetName by remember { mutableStateOf<String?>(null) }
+    var selectedPresetId by remember { mutableStateOf<String?>(null) }
     var exclude by remember { mutableStateOf(initialExclude) }
-    var combinator by remember {
-        mutableStateOf(if (initialRule is CollectionRule.And) "AND" else "OR")
-    }
-    var conditions by remember {
-        mutableStateOf(
-            when (initialRule) {
-                is CollectionRule.And ->
-                    initialRule.rules.filterNot { it is CollectionRule.Manual && it.trackIds.isEmpty() }
-                is CollectionRule.Or ->
-                    initialRule.rules.filterNot { it is CollectionRule.Manual && it.trackIds.isEmpty() }
-                is CollectionRule.All -> emptyList()
-                is CollectionRule.Manual ->
-                    if (initialRule.trackIds.isEmpty()) emptyList() else listOf(initialRule)
-                else -> listOf(initialRule)
-            }
-        )
-    }
+
+    val initialUnpacked = remember(initialRule) { unpackTopRule(initialRule) }
+    var combinator by remember { mutableStateOf(initialUnpacked.first) }
+    var conditions by remember { mutableStateOf(initialUnpacked.second) }
 
     val currentRule: CollectionRule = remember(conditions, combinator) {
         when {
@@ -271,12 +149,7 @@ fun CollectionRuleEditor(
     }
     val presetCounts = remember(presets, poolTracks, evalContext) {
         presets.associate { p ->
-            val r = when {
-                p.conditions.size == 1 -> p.conditions[0]
-                p.combinator == "AND" -> CollectionRule.And(p.conditions)
-                else -> CollectionRule.Or(p.conditions)
-            }
-            p.chipLabel to poolTracks.count { r.matches(it, evalContext) }
+            p.id to poolTracks.count { p.rule.matches(it, evalContext) }
         }
     }
 
@@ -422,13 +295,66 @@ fun CollectionRuleEditor(
                             .animateContentSize(),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        // Identity + Emoji Row
+                        // 1. Ready Smart Presets Gallery (ABOVE Name — 2 compact scrollable rows)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = strings.presetsHeading,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Text(
+                                text = strings.studio.presetsNoobHint,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+
+                            val topRowPresets = remember(presets) {
+                                presets.filterIndexed { idx, _ -> idx % 2 == 0 }
+                            }
+                            val bottomRowPresets = remember(presets) {
+                                presets.filterIndexed { idx, _ -> idx % 2 == 1 }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                listOf(topRowPresets, bottomRowPresets).forEach { rowPresets ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        rowPresets.forEach { preset ->
+                                            val count = presetCounts[preset.id] ?: 0
+                                            val isSelected = selectedPresetId == preset.id
+                                            PresetTemplateCard(
+                                                preset = preset,
+                                                matchCount = count,
+                                                selected = isSelected,
+                                                onClick = {
+                                                    selectedPresetId = preset.id
+                                                    label = preset.emoji
+                                                    val (nextComb, nextConds) = unpackTopRule(preset.rule)
+                                                    combinator = nextComb
+                                                    conditions = nextConds
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 2. Tab Name Input (directly underneath presets; auto-populated with preset emoji)
                         OutlinedTextField(
                             value = label,
-                            onValueChange = {
-                                label = it
-                                lastAutoPresetName = null
-                            },
+                            onValueChange = { label = it },
                             singleLine = true,
                             label = { Text(strings.listNameLabel) },
                             modifier = Modifier
@@ -436,103 +362,7 @@ fun CollectionRuleEditor(
                                 .testTag("studio_name_input"),
                         )
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = strings.studio.emojiPickerLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            CURATED_EMOJIS.forEach { emoji ->
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (label.startsWith(emoji)) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    },
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            label = applyLeadingEmoji(label, emoji)
-                                            lastAutoPresetName = null
-                                        },
-                                ) {
-                                    Text(
-                                        text = emoji,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                    )
-                                }
-                            }
-                        }
-
-                        // Curated Smart Presets with Emojis + Live Counts
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = strings.presetsHeading,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.secondary,
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                presets.forEach { preset ->
-                                    val count = presetCounts[preset.chipLabel] ?: 0
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        border = BorderStroke(
-                                            1.dp,
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                                        ),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .clickable {
-                                                if (label.isBlank() || label == lastAutoPresetName) {
-                                                    label = preset.defaultName
-                                                    lastAutoPresetName = preset.defaultName
-                                                }
-                                                combinator = preset.combinator
-                                                conditions = preset.conditions
-                                            },
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Text(
-                                                text = preset.chipLabel,
-                                                style = MaterialTheme.typography.labelLarge,
-                                            )
-                                            Surface(
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                            ) {
-                                                Text(
-                                                    text = count.toString(),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Exclude toggle + Manual Overrides summary
+                        // 3. Exclude toggle + Manual Overrides summary
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -568,7 +398,7 @@ fun CollectionRuleEditor(
                             }
                         }
 
-                        // Combinator Toggle (shown when > 1 conditions)
+                        // 4. Top-level Combinator Toggle (shown when > 1 conditions)
                         if (conditions.size > 1) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -599,7 +429,7 @@ fun CollectionRuleEditor(
                             }
                         }
 
-                        // Active Condition Cards
+                        // 5. Active Condition Cards (including recursive AND/OR group cards)
                         conditions.forEachIndexed { idx, cond ->
                             RuleConditionCard(
                                 rule = cond,
@@ -609,9 +439,11 @@ fun CollectionRuleEditor(
                                 availableGenres = availableGenres,
                                 strings = strings,
                                 onChange = { newRule ->
+                                    selectedPresetId = null
                                     conditions = conditions.toMutableList().also { it[idx] = newRule }
                                 },
                                 onRemove = {
+                                    selectedPresetId = null
                                     conditions = conditions.toMutableList().also { it.removeAt(idx) }
                                 },
                             )
@@ -632,7 +464,7 @@ fun CollectionRuleEditor(
                             }
                         }
 
-                        // Add Condition Palette (1-tap chips for every rule category)
+                        // 6. Add Condition Palette (including nested AND/OR sub-group creator)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
                                 text = "+ ${strings.addConditionBtn}",
@@ -648,22 +480,33 @@ fun CollectionRuleEditor(
                                     strings.condRegex to { CollectionRule.Pattern("") },
                                     strings.studio.condBitrate to { CollectionRule.Bitrate(minKbps = 320) },
                                     strings.studio.condFormat to {
-                                        CollectionRule.Format(setOf(CollectionRule.Format.AudioFormat.FLAC_LOSSLESS))
+                                        CollectionRule.Format(setOf(AudioFormat.FLAC_LOSSLESS))
                                     },
                                     strings.studio.condTrackState to {
-                                        CollectionRule.TrackState(CollectionRule.TrackState.StateKind.UNPLAYED)
+                                        CollectionRule.TrackState(StateKind.UNPLAYED)
                                     },
                                     strings.studio.condScript to {
-                                        CollectionRule.Script(setOf(CollectionRule.Script.TextScript.PERSIAN_ARABIC))
+                                        CollectionRule.Script(setOf(TextScript.PERSIAN_ARABIC))
                                     },
                                     strings.condDuration to { CollectionRule.Duration(maxMs = 5 * 60_000L) },
                                     strings.studio.condFolder to { CollectionRule.Folder(emptySet()) },
                                     strings.studio.condYear to { CollectionRule.Year(minYear = 2020) },
                                     strings.studio.condGenre to { CollectionRule.Genre("") },
+                                    strings.studio.condGroup to {
+                                        val starter = listOf(
+                                            CollectionRule.Duration(maxMs = 10 * 60_000L),
+                                            CollectionRule.TrackState(StateKind.UNPLAYED),
+                                        )
+                                        if (combinator == "AND") CollectionRule.Or(starter)
+                                        else CollectionRule.And(starter)
+                                    },
                                 )
                                 palette.forEach { (chipTitle, factory) ->
                                     SuggestionChip(
-                                        onClick = { conditions = conditions + factory() },
+                                        onClick = {
+                                            selectedPresetId = null
+                                            conditions = conditions + factory()
+                                        },
                                         label = { Text(chipTitle) },
                                     )
                                 }
@@ -746,11 +589,278 @@ fun CollectionRuleEditor(
     }
 }
 
-private fun applyLeadingEmoji(current: String, emoji: String): String {
-    val trimmed = current.trimStart()
-    val existingPrefix = CURATED_EMOJIS.firstOrNull { trimmed.startsWith(it) }
-    val rest = if (existingPrefix != null) trimmed.removePrefix(existingPrefix).trimStart() else trimmed
-    return if (rest.isBlank()) emoji else "$emoji $rest"
+@Composable
+private fun PresetTemplateCard(
+    preset: SmartPreset,
+    matchCount: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+            },
+        ),
+        modifier = Modifier
+            .width(184.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .testTag("studio_preset_${preset.id}"),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = preset.emoji,
+                    fontSize = 18.sp,
+                )
+                Text(
+                    text = preset.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    },
+                ) {
+                    Text(
+                        text = matchCount.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        },
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                }
+            }
+            Text(
+                text = preset.description,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.5.sp,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+private fun unpackTopRule(rule: CollectionRule): Pair<String, List<CollectionRule>> = when (rule) {
+    is CollectionRule.And -> "AND" to rule.rules.filterNot { it is CollectionRule.Manual && it.trackIds.isEmpty() }
+    is CollectionRule.Or -> "OR" to rule.rules.filterNot { it is CollectionRule.Manual && it.trackIds.isEmpty() }
+    is CollectionRule.All -> "OR" to emptyList()
+    is CollectionRule.Manual -> "OR" to if (rule.trackIds.isEmpty()) emptyList() else listOf(rule)
+    else -> "OR" to listOf(rule)
+}
+
+private fun buildSmartPresets(strings: AppStrings): List<SmartPreset> {
+    fun meta(id: String, fallbackTitle: String, fallbackDesc: String): Pair<String, String> =
+        strings.studio.presetTexts[id] ?: (fallbackTitle to fallbackDesc)
+
+    val specs = listOf(
+        Triple("unplayed", "🧌", CollectionRule.TrackState(StateKind.UNPLAYED)),
+        Triple(
+            "hifi",
+            "💎",
+            CollectionRule.Or(
+                listOf(
+                    CollectionRule.Format(setOf(AudioFormat.FLAC_LOSSLESS, AudioFormat.WAV)),
+                    CollectionRule.Bitrate(minKbps = 320),
+                )
+            ),
+        ),
+        Triple(
+            "top",
+            "🔥",
+            CollectionRule.Or(
+                listOf(
+                    CollectionRule.TrackState(StateKind.IS_FAVORITE),
+                    CollectionRule.TrackState(StateKind.MOST_PLAYED),
+                )
+            ),
+        ),
+        Triple(
+            "road",
+            "🚗",
+            CollectionRule.Or(
+                listOf(
+                    CollectionRule.And(
+                        listOf(
+                            CollectionRule.Duration(minMs = 2 * 60_000L, maxMs = 8 * 60_000L),
+                            CollectionRule.Or(
+                                listOf(
+                                    CollectionRule.TrackState(StateKind.MOST_PLAYED),
+                                    CollectionRule.TrackState(StateKind.IS_FAVORITE),
+                                )
+                            ),
+                        )
+                    ),
+                    CollectionRule.Pattern("remix|dance|road|party|شاد|بندری"),
+                    CollectionRule.Genre("pop|dance|electronic|rock"),
+                )
+            ),
+        ),
+        Triple(
+            "chill",
+            "🌙",
+            CollectionRule.Or(
+                listOf(
+                    CollectionRule.And(
+                        listOf(
+                            CollectionRule.Duration(minMs = 3 * 60_000L, maxMs = 9 * 60_000L),
+                            CollectionRule.Pattern("chill|lofi|acoustic|piano|sleep|night|rain|sad|آرام|شب|غم|بی‌کلام"),
+                        )
+                    ),
+                    CollectionRule.Genre("ambient|chill|lofi|acoustic|jazz|classical|instrumental"),
+                )
+            ),
+        ),
+        Triple(
+            "workout",
+            "💪",
+            CollectionRule.Or(
+                listOf(
+                    CollectionRule.And(
+                        listOf(
+                            CollectionRule.Duration(minMs = 2 * 60_000L, maxMs = 6 * 60_000L),
+                            CollectionRule.Pattern("remix|club|bass|workout|gym|trap|power|انرژی|رپ"),
+                        )
+                    ),
+                    CollectionRule.Genre("rock|metal|electronic|dance|hip-hop|rap|workout"),
+                )
+            ),
+        ),
+        Triple(
+            "persian",
+            "🇮🇷",
+            CollectionRule.And(
+                listOf(
+                    CollectionRule.Script(setOf(TextScript.PERSIAN_ARABIC)),
+                    CollectionRule.Duration(maxMs = 10 * 60_000L),
+                )
+            ),
+        ),
+        Triple(
+            "latin",
+            "🌍",
+            CollectionRule.And(
+                listOf(
+                    CollectionRule.Script(setOf(TextScript.LATIN)),
+                    CollectionRule.Duration(maxMs = 10 * 60_000L),
+                )
+            ),
+        ),
+        Triple(
+            "lyrics",
+            "📜",
+            CollectionRule.Or(
+                listOf(
+                    CollectionRule.TrackState(StateKind.HAS_LYRICS_SYNCED),
+                    CollectionRule.TrackState(StateKind.HAS_ANY_LYRICS),
+                )
+            ),
+        ),
+        Triple(
+            "fresh",
+            "✨",
+            CollectionRule.Or(
+                listOf(
+                    CollectionRule.TrackState(StateKind.RECENT_30_DAYS),
+                    CollectionRule.And(
+                        listOf(
+                            CollectionRule.Year(minYear = 2024),
+                            CollectionRule.TrackState(StateKind.UNPLAYED),
+                        )
+                    ),
+                )
+            ),
+        ),
+        Triple("resume", "🌗", CollectionRule.TrackState(StateKind.IN_PROGRESS)),
+        Triple(
+            "podcast",
+            "🎙️",
+            CollectionRule.Or(
+                listOf(
+                    CollectionRule.Duration(minMs = 12 * 60_000L),
+                    CollectionRule.Pattern("podcast|episode|پادکست|اپیزود|رادیو|مصاحبه"),
+                    CollectionRule.Genre("podcast|speech|talk"),
+                )
+            ),
+        ),
+        Triple(
+            "remix",
+            "🎸",
+            CollectionRule.Pattern("remix|live|acoustic|cover|unplugged|dj|mashup|رمیکس|زنده"),
+        ),
+        Triple(
+            "albums",
+            "💿",
+            CollectionRule.And(
+                listOf(
+                    CollectionRule.Not(CollectionRule.TrackState(StateKind.MISSING_TAGS)),
+                    CollectionRule.Not(CollectionRule.TrackState(StateKind.SINGLE_TRACK)),
+                )
+            ),
+        ),
+        Triple("tags", "🏷️", CollectionRule.TrackState(StateKind.MISSING_TAGS)),
+        Triple("inbox", "📦", CollectionRule.TrackState(StateKind.UNORGANIZED)),
+        Triple(
+            "cleanup",
+            "🧹",
+            CollectionRule.Or(
+                listOf(
+                    CollectionRule.TrackState(StateKind.HIGH_SKIP),
+                    CollectionRule.And(
+                        listOf(
+                            CollectionRule.Bitrate(maxKbps = 127),
+                            CollectionRule.Not(CollectionRule.TrackState(StateKind.IS_FAVORITE)),
+                        )
+                    ),
+                )
+            ),
+        ),
+        Triple("short", "⚡", CollectionRule.Duration(maxMs = 3 * 60_000L)),
+    )
+
+    return specs.map { (id, emoji, rule) ->
+        val (t, d) = meta(id, id, "")
+        SmartPreset(id = id, emoji = emoji, title = t, description = d, rule = rule)
+    }
 }
 
 private fun containsInvalidRegex(rule: CollectionRule): Boolean = when (rule) {

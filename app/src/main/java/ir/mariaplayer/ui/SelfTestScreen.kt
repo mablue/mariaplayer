@@ -509,6 +509,9 @@ private suspend fun runAllTests(
         if (colls.none { it.id == CollectionRepository.MUSIC_ID }) throw IllegalStateException("Music")
         if (colls.none { it.id == CollectionRepository.PODCASTS_ID }) throw IllegalStateException("Podcasts")
         if (colls.none { it.id == CollectionRepository.AUDIOBOOKS_ID }) throw IllegalStateException("Audiobooks")
+        if (colls.none { it.id == CollectionRepository.UNPLAYED_ID && it.label == "🧌" }) {
+            throw IllegalStateException("Unplayed")
+        }
         "${colls.size} collections"
     }
     test("Collection: All is first") {

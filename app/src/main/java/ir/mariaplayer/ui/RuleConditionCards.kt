@@ -58,6 +58,7 @@ internal fun RuleConditionCard(
     strings: AppStrings,
     onChange: (CollectionRule) -> Unit,
     onRemove: () -> Unit,
+    allowNestedGroup: Boolean = true,
 ) {
     val isInverted = rule is CollectionRule.Not
     val innerRule = if (rule is CollectionRule.Not) rule.rule else rule
@@ -156,12 +157,129 @@ internal fun RuleConditionCard(
                 is CollectionRule.Script -> ScriptFields(innerRule, strings, updateInner)
                 is CollectionRule.Folder -> FolderFields(innerRule, availableFolders, strings, updateInner)
                 is CollectionRule.TrackState -> TrackStateFields(innerRule, strings, updateInner)
+                is CollectionRule.And, is CollectionRule.Or -> if (allowNestedGroup) {
+                    RuleGroupFields(
+                        rule = innerRule,
+                        poolTracks = poolTracks,
+                        evalContext = evalContext,
+                        availableFolders = availableFolders,
+                        availableGenres = availableGenres,
+                        strings = strings,
+                        onChange = updateInner,
+                        onRemoveGroup = onRemove,
+                    )
+                }
                 is CollectionRule.Manual -> Text(
                     strings.condManualHint,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 else -> {}
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RuleGroupFields(
+    rule: CollectionRule,
+    poolTracks: List<Track>,
+    evalContext: RuleEvalContext,
+    availableFolders: List<String>,
+    availableGenres: List<String>,
+    strings: AppStrings,
+    onChange: (CollectionRule) -> Unit,
+    onRemoveGroup: () -> Unit,
+) {
+    val isAnd = rule is CollectionRule.And
+    val childRules = when (rule) {
+        is CollectionRule.And -> rule.rules
+        is CollectionRule.Or -> rule.rules
+        else -> emptyList()
+    }
+    val wrapChildren: (Boolean, List<CollectionRule>) -> CollectionRule = { andMode, kids ->
+        if (andMode) CollectionRule.And(kids) else CollectionRule.Or(kids)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = isAnd,
+                onClick = { onChange(wrapChildren(true, childRules)) },
+                label = { Text(strings.logicAnd, style = MaterialTheme.typography.labelSmall) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                ),
+            )
+            FilterChip(
+                selected = !isAnd,
+                onClick = { onChange(wrapChildren(false, childRules)) },
+                label = { Text(strings.logicOr, style = MaterialTheme.typography.labelSmall) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                ),
+            )
+        }
+
+        childRules.forEachIndexed { idx, child ->
+            RuleConditionCard(
+                rule = child,
+                poolTracks = poolTracks,
+                evalContext = evalContext,
+                availableFolders = availableFolders,
+                availableGenres = availableGenres,
+                strings = strings,
+                onChange = { updatedChild ->
+                    val nextKids = childRules.toMutableList().also { it[idx] = updatedChild }
+                    onChange(wrapChildren(isAnd, nextKids))
+                },
+                onRemove = {
+                    val nextKids = childRules.toMutableList().also { it.removeAt(idx) }
+                    if (nextKids.isEmpty()) onRemoveGroup()
+                    else onChange(wrapChildren(isAnd, nextKids))
+                },
+                allowNestedGroup = true,
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = strings.studio.addToGroupLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                val quickFactories: List<Pair<String, () -> CollectionRule>> = listOf(
+                    strings.condRegex to { CollectionRule.Pattern("") },
+                    strings.studio.condBitrate to { CollectionRule.Bitrate(minKbps = 320) },
+                    strings.studio.condFormat to {
+                        CollectionRule.Format(setOf(CollectionRule.Format.AudioFormat.FLAC_LOSSLESS))
+                    },
+                    strings.studio.condTrackState to {
+                        CollectionRule.TrackState(CollectionRule.TrackState.StateKind.UNPLAYED)
+                    },
+                    strings.studio.condScript to {
+                        CollectionRule.Script(setOf(CollectionRule.Script.TextScript.PERSIAN_ARABIC))
+                    },
+                    strings.condDuration to { CollectionRule.Duration(maxMs = 5 * 60_000L) },
+                    strings.studio.condFolder to { CollectionRule.Folder(emptySet()) },
+                    strings.studio.condYear to { CollectionRule.Year(minYear = 2020) },
+                    strings.studio.condGenre to { CollectionRule.Genre("") },
+                )
+                quickFactories.forEach { (chipLabel, factory) ->
+                    SuggestionChip(
+                        onClick = { onChange(wrapChildren(isAnd, childRules + factory())) },
+                        label = { Text(chipLabel, style = MaterialTheme.typography.labelSmall) },
+                    )
+                }
             }
         }
     }
@@ -177,6 +295,8 @@ private fun conditionTitle(rule: CollectionRule, s: AppStrings): String = when (
     is CollectionRule.Script -> s.studio.condScript
     is CollectionRule.Folder -> s.studio.condFolder
     is CollectionRule.TrackState -> s.studio.condTrackState
+    is CollectionRule.And -> "${s.studio.condGroup} · ${s.logicAnd}"
+    is CollectionRule.Or -> "${s.studio.condGroup} · ${s.logicOr}"
     is CollectionRule.Manual -> s.condManual
     else -> "Rule"
 }
@@ -751,7 +871,7 @@ private fun PreviewTrackRow(
                     Text("📜", style = MaterialTheme.typography.labelSmall)
                 }
                 if (track.id !in evalContext.playedIds) {
-                    Text("🆕", style = MaterialTheme.typography.labelSmall)
+                    Text("🧌", style = MaterialTheme.typography.labelSmall)
                 }
                 if (fmt != null || track.bitrateKbps > 0) {
                     val spec = listOfNotNull(

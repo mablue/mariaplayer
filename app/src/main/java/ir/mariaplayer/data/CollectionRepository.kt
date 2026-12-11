@@ -23,6 +23,7 @@ object CollectionRepository {
     const val MUSIC_ID      = "music"
     const val PODCASTS_ID   = "podcasts"
     const val AUDIOBOOKS_ID = "audiobooks"
+    const val UNPLAYED_ID   = "unplayed"
     const val TRASH_ID      = "trash"
 
     private val TRASH_KEY = stringSetPreferencesKey("trash_ids")
@@ -89,6 +90,9 @@ object CollectionRepository {
         out += Collection(AUDIOBOOKS_ID, "📚",
             CollectionRule.Duration(minMs = 2L * 60 * 60_000L),
             isSystem = true, sortOrder = 12)
+        out += Collection(UNPLAYED_ID, "🧌",
+            CollectionRule.TrackState(CollectionRule.TrackState.StateKind.UNPLAYED),
+            isSystem = true, sortOrder = 13)
         out += Collection(TRASH_ID, "🗑️", CollectionRule.All,
             isSystem = true, sortOrder = 999)
         migrated.filter { !it.isSystem && it.id != FAVORITES_ID }.forEach { out += it }
@@ -125,6 +129,11 @@ object CollectionRepository {
             additions += Collection(AUDIOBOOKS_ID, "📚",
                 CollectionRule.Duration(minMs = 2L * 60 * 60_000L),
                 isSystem = true, sortOrder = 12)
+        }
+        if (UNPLAYED_ID !in ids) {
+            additions += Collection(UNPLAYED_ID, "🧌",
+                CollectionRule.TrackState(CollectionRule.TrackState.StateKind.UNPLAYED),
+                isSystem = true, sortOrder = 13)
         }
         if (additions.isNotEmpty()) {
             context.collectionStore.edit { p ->
