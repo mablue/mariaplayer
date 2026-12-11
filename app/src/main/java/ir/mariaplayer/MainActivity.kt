@@ -76,6 +76,7 @@ import ir.mariaplayer.ui.PermissionScreen
 import ir.mariaplayer.ui.SelfTestScreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -251,11 +252,14 @@ private fun AppRoot(
     // Restore track list scroll position once nav state & list items are ready
     LaunchedEffect(
         uiState.navRestored,
+        uiState.activeScreen,
         currentTrackScrollKey,
         visibleCount,
         showingFolderList,
     ) {
-        if (!uiState.navRestored || showingFolderList || visibleCount == 0) return@LaunchedEffect
+        if (!uiState.navRestored || uiState.activeScreen != SavedNavState.SCREEN_LIBRARY || showingFolderList || visibleCount == 0) {
+            return@LaunchedEffect
+        }
         if (trackRestoredKey == currentTrackScrollKey) return@LaunchedEffect
         if (uiState.query.isBlank()) {
             val saved = viewModel.getSavedScrollPosition(currentTrackScrollKey)
@@ -370,27 +374,50 @@ private fun AppRoot(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Auto-scroll to newly changed playing track, but NEVER override initial restored scroll position
-    LaunchedEffect(uiState.navRestored, uiState.playback.trackId, uiState.visibleTracks, trackRestoredKey) {
+    // Capture cold-launch seed track so initial restored scroll isn't overridden, while later
+    // track changes (including during NowPlaying/Lyrics, Shuffle, or Delete-and-Advance) always scroll.
+    LaunchedEffect(uiState.navRestored, uiState.playback.trackId) {
+        if (!uiState.navRestored || initialPlaybackSeedHandled) return@LaunchedEffect
+        val tid = uiState.playback.trackId ?: return@LaunchedEffect
+        initialPlaybackSeedHandled = true
+        val hasSavedPos = viewModel.getSavedScrollPosition(currentTrackScrollKey).let {
+            it.index > 0 || it.offset > 0
+        }
+        if (!uiState.playback.isPlaying || hasSavedPos) {
+            lastAutoScrolledTid = tid
+        }
+    }
+
+    val activeTrackIndex = remember(uiState.visibleTracks, uiState.playback.trackId) {
+        val tid = uiState.playback.trackId ?: return@remember -1
+        uiState.visibleTracks?.indexOfFirst { it.id == tid } ?: -1
+    }
+
+    // Auto-scroll to newly changed playing track when Library track list is visible and laid out
+    LaunchedEffect(
+        uiState.navRestored,
+        uiState.activeScreen,
+        uiState.playback.trackId,
+        activeTrackIndex,
+        currentTrackScrollKey,
+        trackRestoredKey,
+        showingFolderList,
+    ) {
         if (!uiState.navRestored) return@LaunchedEffect
-        if (uiState.folderViewEnabled && uiState.openFolderName == null) return@LaunchedEffect
+        if (uiState.activeScreen != SavedNavState.SCREEN_LIBRARY) return@LaunchedEffect
+        if (showingFolderList) return@LaunchedEffect
         if (trackRestoredKey != currentTrackScrollKey) return@LaunchedEffect
         val tid = uiState.playback.trackId ?: return@LaunchedEffect
-        if (!initialPlaybackSeedHandled) {
-            initialPlaybackSeedHandled = true
-            val hasSavedPos = viewModel.getSavedScrollPosition(currentTrackScrollKey).let {
-                it.index > 0 || it.offset > 0
-            }
-            if (!uiState.playback.isPlaying || hasSavedPos) {
-                lastAutoScrolledTid = tid
-                return@LaunchedEffect
-            }
-        }
         if (lastAutoScrolledTid == tid) return@LaunchedEffect
-        val list = uiState.visibleTracks ?: return@LaunchedEffect
-        val idx = list.indexOfFirst { it.id == tid }
+        val idx = activeTrackIndex
         if (idx < 0) return@LaunchedEffect
-        lastAutoScrolledTid = tid
+
+        // Wait until LazyColumn has measured items in the current screen before inspecting/scrolling
+        snapshotFlow {
+            libraryListState.layoutInfo.totalItemsCount > idx &&
+                libraryListState.layoutInfo.visibleItemsInfo.isNotEmpty()
+        }.first { it }
+
         val info = libraryListState.layoutInfo
         val item = info.visibleItemsInfo.find { it.index == idx }
         if (item == null) {
@@ -401,9 +428,25 @@ private fun AppRoot(
             if (item.offset < top) {
                 libraryListState.animateScrollToItem(idx)
             } else if (item.offset + item.size > bottom) {
-                libraryListState.animateScrollToItem(idx, -(bottom - top - item.size))
+                val targetOff = -(bottom - top - item.size).coerceAtLeast(0)
+                libraryListState.animateScrollToItem(idx, targetOff)
             }
         }
+
+        // Guard against variable wrapped row heights causing slight off-screen landing after long jumps
+        val after = libraryListState.layoutInfo
+        val afterItem = after.visibleItemsInfo.find { it.index == idx }
+        if (afterItem == null) {
+            libraryListState.scrollToItem(idx)
+        } else if (afterItem.offset < after.viewportStartOffset) {
+            libraryListState.animateScrollToItem(idx)
+        } else if (afterItem.offset + afterItem.size > after.viewportEndOffset) {
+            val targetOff = -(after.viewportEndOffset - after.viewportStartOffset - afterItem.size).coerceAtLeast(0)
+            libraryListState.animateScrollToItem(idx, targetOff)
+        }
+
+        // Only mark tid as scrolled after the scroll finishes without cancellation
+        lastAutoScrolledTid = tid
     }
 
     // Guard against stale restored player/lyrics screen if library has no resumable track
