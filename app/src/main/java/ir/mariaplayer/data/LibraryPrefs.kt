@@ -54,6 +54,7 @@ data class ListDisplayPrefs(
     val showFilename: Boolean = false,
     val showSize: Boolean = false,
     val showAlbumArt: Boolean = true,
+    val wrapText: Boolean = false,
 )
 
 data class ScrollPos(
@@ -87,6 +88,7 @@ object LibraryPrefs {
     private val KEY_SHOW_FILENAME = booleanPreferencesKey("disp_filename")
     private val KEY_SHOW_SIZE = booleanPreferencesKey("disp_size")
     private val KEY_SHOW_ART = booleanPreferencesKey("disp_art")
+    private val KEY_WRAP_TEXT = booleanPreferencesKey("disp_wrap_text")
 
     private val KEY_SELECTED_COLLECTION = stringPreferencesKey("selected_collection")
     private val KEY_OPEN_FOLDER = stringPreferencesKey("open_folder")
@@ -252,6 +254,7 @@ object LibraryPrefs {
                 showFilename = prefs[KEY_SHOW_FILENAME] ?: false,
                 showSize = prefs[KEY_SHOW_SIZE] ?: false,
                 showAlbumArt = prefs[KEY_SHOW_ART] ?: true,
+                wrapText = prefs[KEY_WRAP_TEXT] ?: false,
             )
         }
 
@@ -264,6 +267,7 @@ object LibraryPrefs {
             it[KEY_SHOW_FILENAME] = prefs.showFilename
             it[KEY_SHOW_SIZE] = prefs.showSize
             it[KEY_SHOW_ART] = prefs.showAlbumArt
+            it[KEY_WRAP_TEXT] = prefs.wrapText
         }
     }
 }

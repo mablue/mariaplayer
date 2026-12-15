@@ -1,11 +1,28 @@
 package ir.mariaplayer
 
 import android.app.Application
+import android.database.ContentObserver
 import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.MediaStore
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.session.MediaController
 import ir.mariaplayer.art.AlbumArtCache
+import ir.mariaplayer.autoplay.AlarmScheduler
+import ir.mariaplayer.autoplay.AudioDeviceHelper
+import ir.mariaplayer.autoplay.AutoPlayConfig
+import ir.mariaplayer.autoplay.AutoPlayGlobalSettings
+import ir.mariaplayer.autoplay.AutoPlayStore
+import ir.mariaplayer.autoplay.ConnectedAudioDevice
+import ir.mariaplayer.autoplay.DeviceRule
+import ir.mariaplayer.autoplay.ScheduledAlarm
+import ir.mariaplayer.autoplay.SensorTriggerRule
+import ir.mariaplayer.autoplay.TriggerType
+import ir.mariaplayer.playback.PlaybackService
 import ir.mariaplayer.data.BookmarkStore
 import ir.mariaplayer.data.Collection
 import ir.mariaplayer.data.CollectionRepository
@@ -183,9 +200,35 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     private val lyricsAlertFlow = MutableStateFlow<LyricsAlert?>(null)
 
     private var initialQueueSeeded = false
+    private var appOpenAutoPlayHandled = false
     private val probedLyricsTrackIds = HashSet<Long>()
     private var lyricsProbeJob: Job? = null
     private var lyricsAlertTimerJob: Job? = null
+    private var libraryScanJob: Job? = null
+    private var mediaObserverDebounceJob: Job? = null
+    @Volatile private var lastLibraryScanMs = 0L
+    private var mediaStoreObserver: ContentObserver? = null
+
+    val autoPlayConfig: StateFlow<AutoPlayConfig> = AutoPlayStore.observeConfig(app.applicationContext)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = AutoPlayConfig(),
+        )
+
+    private val localDetectedDevicesFlow = MutableStateFlow(
+        AudioDeviceHelper.getKnownAudioDevices(app.applicationContext)
+    )
+    val detectedAudioDevices: StateFlow<List<ConnectedAudioDevice>> = combine(
+        localDetectedDevicesFlow,
+        PlaybackService.connectedDevicesFlow,
+    ) { local, live ->
+        live ?: local
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = emptyList(),
+    )
 
     @OptIn(FlowPreview::class)
     private val debouncedQueryFlow = queryFlow.debounce { q -> if (q.isEmpty()) 0L else 80L }
@@ -463,12 +506,34 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
                 activeScreenFlow.value = nav.activeScreen
                 lyricsFromNowPlayingFlow.value = nav.lyricsFromNowPlaying
                 navRestoredFlow.value = true
+                val apCfg = AutoPlayStore.snapshot(ctx)
+                AlarmScheduler.syncAll(ctx, apCfg)
+                PlaybackService.syncMonitorService(ctx, apCfg.global.keepBackgroundMonitor)
             } finally {
                 navRestoredSignal.complete(Unit)
             }
         }
         if (hasPermissionFlow.value) {
-            scanLibrary()
+            scanLibrary(nudgeDownloads = true)
+        }
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                if (!hasPermissionFlow.value) return
+                mediaObserverDebounceJob?.cancel()
+                mediaObserverDebounceJob = viewModelScope.launch {
+                    delay(450L)
+                    scanLibrary(nudgeDownloads = false)
+                }
+            }
+        }
+        mediaStoreObserver = observer
+        try {
+            ctx.contentResolver.registerContentObserver(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                true,
+                observer,
+            )
+        } catch (_: Exception) {
         }
         // Load cover art & trigger quiet background lyrics check on track change
         viewModelScope.launch {
@@ -552,15 +617,38 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onPermissionGranted() {
         hasPermissionFlow.value = true
-        scanLibrary()
+        scanLibrary(nudgeDownloads = true)
     }
 
-    fun scanLibrary() {
+    fun refreshLibraryOnResume() {
         val ctx = getApplication<Application>().applicationContext
-        viewModelScope.launch {
+        val hasPermNow = LibraryScanner.hasAudioPermission(ctx)
+        val prevPerm = hasPermissionFlow.value
+        hasPermissionFlow.value = hasPermNow
+        if (!hasPermNow) return
+        val now = SystemClock.elapsedRealtime()
+        if (!prevPerm || rawTracksFlow.value == null || (now - lastLibraryScanMs) >= 800L) {
+            scanLibrary(nudgeDownloads = true)
+        }
+    }
+
+    fun scanLibrary(nudgeDownloads: Boolean = false) {
+        val ctx = getApplication<Application>().applicationContext
+        if (!LibraryScanner.hasAudioPermission(ctx)) return
+        libraryScanJob?.cancel()
+        libraryScanJob = viewModelScope.launch {
+            if (nudgeDownloads) {
+                val knownNames = rawTracksFlow.value
+                    ?.mapNotNullTo(HashSet()) { it.filename.takeIf { f -> f.isNotBlank() } }
+                    ?: emptySet()
+                LibraryScanner.nudgeRecentDownloadsMediaScanner(ctx, knownNames)
+            }
             val scanned = LibraryScanner.scan(ctx)
+            lastLibraryScanMs = SystemClock.elapsedRealtime()
             navRestoredSignal.await()
-            rawTracksFlow.value = scanned
+            if (rawTracksFlow.value != scanned) {
+                rawTracksFlow.value = scanned
+            }
             val activeId = playbackRepository.state.value.trackId
             if (activeId != null && activeArtFlow.value?.first != activeId) {
                 scanned.firstOrNull { it.id == activeId }?.let { t ->
@@ -895,7 +983,165 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun refreshDetectedDevices() {
+        val ctx = getApplication<Application>()
+        val known = AudioDeviceHelper.getKnownAudioDevices(ctx)
+        localDetectedDevicesFlow.value = known
+        PlaybackService.refreshDevices(ctx)
+    }
+
+    fun setAutoPlayMasterEnabled(enabled: Boolean) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            AutoPlayStore.updateGlobalSettings(ctx) { it.copy(masterEnabled = enabled) }
+            AlarmScheduler.syncAll(ctx, AutoPlayStore.snapshot(ctx))
+        }
+    }
+
+    fun saveDeviceRule(rule: DeviceRule) {
+        viewModelScope.launch {
+            AutoPlayStore.saveDeviceRule(getApplication(), rule)
+        }
+    }
+
+    fun deleteDeviceRule(ruleId: String) {
+        viewModelScope.launch {
+            AutoPlayStore.deleteDeviceRule(getApplication(), ruleId)
+        }
+    }
+
+    fun toggleDeviceRule(rule: DeviceRule, enabled: Boolean) {
+        viewModelScope.launch {
+            AutoPlayStore.saveDeviceRule(getApplication(), rule.copy(enabled = enabled))
+        }
+    }
+
+    fun saveAlarm(alarm: ScheduledAlarm) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            AutoPlayStore.saveAlarm(ctx, alarm)
+            AlarmScheduler.syncAll(ctx, AutoPlayStore.snapshot(ctx))
+        }
+    }
+
+    fun deleteAlarm(alarmId: String) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            AlarmScheduler.cancelAlarm(ctx, alarmId)
+            AutoPlayStore.deleteAlarm(ctx, alarmId)
+        }
+    }
+
+    fun toggleAlarm(alarmId: String, enabled: Boolean) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            AutoPlayStore.toggleAlarm(ctx, alarmId, enabled)
+            AlarmScheduler.syncAll(ctx, AutoPlayStore.snapshot(ctx))
+        }
+    }
+
+    fun testAlarmNow(alarm: ScheduledAlarm) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            AutoPlayStore.saveAlarm(ctx, alarm)
+            val intent = PlaybackService.buildAlarmTriggerIntent(ctx, alarm.id, isSnooze = false)
+            try {
+                ContextCompat.startForegroundService(ctx, intent)
+            } catch (_: Exception) {
+                ctx.startService(intent)
+            }
+        }
+    }
+
+    fun saveSensorRule(rule: SensorTriggerRule) {
+        viewModelScope.launch {
+            AutoPlayStore.saveSensorRule(getApplication(), rule)
+        }
+    }
+
+    fun updateAutoPlayGlobal(transform: (AutoPlayGlobalSettings) -> AutoPlayGlobalSettings) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            AutoPlayStore.updateGlobalSettings(ctx, transform)
+            val snap = AutoPlayStore.snapshot(ctx)
+            AlarmScheduler.syncAll(ctx, snap)
+            PlaybackService.syncMonitorService(ctx, snap.global.keepBackgroundMonitor)
+        }
+    }
+
+    fun clearAutoPlayLogs() {
+        viewModelScope.launch {
+            AutoPlayStore.clearLog(getApplication())
+        }
+    }
+
+    fun playCollectionInCarMode(collection: Collection) {
+        selectCollection(collection.id)
+        val snap = uiState.value
+        val allTracks = snap.tracks ?: return
+        val resolved = CollectionRepository.resolveTracks(
+            allTracks = allTracks,
+            collection = collection,
+            trashedIds = snap.trashedIds,
+            blacklistedIds = snap.blacklistedIds,
+            evalContext = snap.ruleEvalContext,
+        )
+        val sorted = resolved.sortedWith(comparatorFor(snap.sortMode, snap.sortAscending))
+        if (sorted.isNotEmpty()) {
+            playbackRepository.playQueueImmediately(sorted, 0)
+        }
+    }
+
+    fun maybeTriggerAppOpenAutoPlay(controller: MediaController?) {
+        if (appOpenAutoPlayHandled || controller == null) return
+        val tracks = uiState.value.tracks ?: return
+        if (tracks.isEmpty()) return
+        appOpenAutoPlayHandled = true
+
+        val cfg = autoPlayConfig.value
+        if (!cfg.global.masterEnabled) return
+        val appOpenRule = cfg.sensorRules.firstOrNull {
+            it.type == TriggerType.APP_OPEN && it.enabled
+        } ?: return
+
+        if (playbackRepository.state.value.isPlaying) return
+
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val colId = appOpenRule.collectionId
+            if (colId.isNullOrBlank()) {
+                delay(250L)
+                if (!playbackRepository.state.value.isPlaying) {
+                    playbackRepository.togglePlayPause()
+                    AutoPlayStore.appendLog(ctx, "APP_OPEN", "MariaPlayer", "Resumed queue")
+                }
+            } else {
+                val snap = uiState.value
+                val coll = snap.collections.firstOrNull { it.id == colId } ?: return@launch
+                val resolved = CollectionRepository.resolveTracks(
+                    allTracks = tracks,
+                    collection = coll,
+                    trashedIds = snap.trashedIds,
+                    blacklistedIds = snap.blacklistedIds,
+                    evalContext = snap.ruleEvalContext,
+                )
+                if (resolved.isNotEmpty()) {
+                    val queue = if (appOpenRule.shuffle) resolved.shuffled() else resolved
+                    playbackRepository.playQueueImmediately(queue, 0)
+                    AutoPlayStore.appendLog(ctx, "APP_OPEN", coll.label, "Started playlist")
+                }
+            }
+        }
+    }
+
     override fun onCleared() {
+        mediaStoreObserver?.let { obs ->
+            try {
+                getApplication<Application>().contentResolver.unregisterContentObserver(obs)
+            } catch (_: Exception) {
+            }
+        }
+        mediaStoreObserver = null
         playbackRepository.dispose()
         super.onCleared()
     }

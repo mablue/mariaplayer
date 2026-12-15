@@ -2,6 +2,8 @@ package ir.mariaplayer.ui
 
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,6 +32,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -59,6 +65,7 @@ import ir.mariaplayer.lyrics.LrcParser
 import ir.mariaplayer.lyrics.LyricsCache
 import ir.mariaplayer.lyrics.LyricsScorer
 import ir.mariaplayer.util.PlaybackDiagnostics
+import ir.mariaplayer.util.VirtualStressTester
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import java.text.SimpleDateFormat
@@ -76,12 +83,20 @@ fun SelfTestScreen(onBack: () -> Unit) {
     val outcomes = remember { mutableStateListOf<TestOutcome>() }
     var running by remember { mutableStateOf(true) }
     var report by remember { mutableStateOf("") }
+    var stressOnly by remember { mutableStateOf(false) }
+    var runKey by remember { mutableIntStateOf(0) }
+    var elapsedMs by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(Unit) {
-        delay(250)
-        val rep = runAllTests(context) { name, passed, detail ->
+    LaunchedEffect(runKey, stressOnly) {
+        outcomes.clear()
+        report = ""
+        running = true
+        delay(180)
+        val t0 = SystemClock.elapsedRealtime()
+        val rep = runAllTests(context, stressOnly) { name, passed, detail ->
             outcomes.add(TestOutcome(name, passed, detail))
         }
+        elapsedMs = SystemClock.elapsedRealtime() - t0
         report = rep
         running = false
     }
@@ -97,6 +112,11 @@ fun SelfTestScreen(onBack: () -> Unit) {
                 },
                 actions = {
                     TextButton(
+                        enabled = !running,
+                        onClick = { runKey++ },
+                        modifier = Modifier.testTag("selftest_rerun_button"),
+                    ) { Text("Re-run") }
+                    TextButton(
                         enabled = !running && report.isNotEmpty(),
                         onClick = { clipboard.setText(AnnotatedString(report)) },
                     ) { Text("Copy") }
@@ -105,11 +125,35 @@ fun SelfTestScreen(onBack: () -> Unit) {
         },
     ) { inner ->
         Column(Modifier.fillMaxSize().padding(inner)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                FilterChip(
+                    selected = stressOnly,
+                    onClick = { if (!running) stressOnly = !stressOnly },
+                    label = { Text(if (stressOnly) "2.5K Stress + AutoPlay 🚀" else "All + 2.5K Stress 🚀") },
+                    modifier = Modifier.testTag("selftest_stress_chip"),
+                )
+                if (outcomes.isNotEmpty()) {
+                    val passedCount = outcomes.count { it.passed }
+                    val allGood = passedCount == outcomes.size
+                    Text(
+                        "$passedCount/${outcomes.size} ${if (allGood) "✔" else "✘"}${if (!running) " · ${elapsedMs}ms" else ""}",
+                        color = if (allGood) Color(0xFF2E7D32) else Color(0xFFC62828),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
             if (running) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                Text("Running tests...", modifier = Modifier.padding(horizontal = 16.dp),
-                    style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    if (stressOnly) "Simulating 2,500 tracks & AutoPlay..." else "Running tests...",
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
                 Spacer(Modifier.height(8.dp))
             }
             LazyColumn(Modifier.weight(1f)) {
@@ -148,6 +192,7 @@ fun SelfTestScreen(onBack: () -> Unit) {
 
 private suspend fun runAllTests(
     context: Context,
+    stressOnly: Boolean = false,
     onOutcome: (String, Boolean, String) -> Unit,
 ): String {
     val results = mutableListOf<TestOutcome>()
@@ -162,6 +207,10 @@ private suspend fun runAllTests(
             onOutcome(name, false, msg)
         }
     }
+
+    VirtualStressTester.runAll(context, ::test)
+
+    if (!stressOnly) {
 
     test("Audio permission") {
         if (LibraryScanner.hasAudioPermission(context)) "granted"
@@ -1144,6 +1193,7 @@ private suspend fun runAllTests(
         if (sb?.excludeFromOthers != false) throw IllegalStateException("B wrong: ${sb?.excludeFromOthers}")
         "ok"
     }
+    } // end if (!stressOnly)
 
     val pass = results.count { it.passed }
     val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())

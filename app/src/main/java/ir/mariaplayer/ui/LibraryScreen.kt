@@ -135,6 +135,9 @@ fun LibraryScreen(
     onActiveTrackFavoriteClick: (Track) -> Unit,
     onActiveTrackFavoriteLongClick: (Track) -> Unit,
     onShareTracks: (List<Track>) -> Unit,
+    autoPlayArmed: Boolean = false,
+    onOpenAutoPlayHub: () -> Unit = {},
+    onOpenCarMode: () -> Unit = {},
 ) {
     val s = LocalStrings.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -672,7 +675,11 @@ fun LibraryScreen(
                                         Icon(
                                             painterResource(R.drawable.ic_settings),
                                             s.toolsDesc,
-                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            tint = if (autoPlayArmed) {
+                                                MaterialTheme.colorScheme.secondary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
                                             modifier = iconSz,
                                         )
                                     }
@@ -680,6 +687,44 @@ fun LibraryScreen(
                                         expanded = toolsMenuOpen,
                                         onDismissRequest = { toolsMenuOpen = false },
                                     ) {
+                                        DropdownMenuItem(
+                                            leadingIcon = {
+                                                Icon(
+                                                    painterResource(R.drawable.ic_bolt),
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            },
+                                            text = {
+                                                Text(
+                                                    text = s.autoPlay.menuAutoPlayTitle,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                            },
+                                            onClick = {
+                                                toolsMenuOpen = false
+                                                onOpenAutoPlayHub()
+                                            },
+                                            modifier = Modifier.testTag("menu_autoplay_hub"),
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = {
+                                                Icon(
+                                                    painterResource(R.drawable.ic_directions_car),
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.secondary,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            },
+                                            text = { Text(s.autoPlay.menuCarModeTitle) },
+                                            onClick = {
+                                                toolsMenuOpen = false
+                                                onOpenCarMode()
+                                            },
+                                            modifier = Modifier.testTag("menu_car_mode"),
+                                        )
+                                        HorizontalDivider()
                                         DropdownMenuItem(
                                             text = { Text(s.displayOptionsMenu) },
                                             onClick = {
@@ -889,12 +934,12 @@ fun LibraryScreen(
                                     state = pageFolderListState,
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(
-                                        start = 12.dp,
-                                        end = 12.dp,
-                                        top = 4.dp,
+                                        start = 10.dp,
+                                        end = 10.dp,
+                                        top = 6.dp,
                                         bottom = 18.dp,
                                     ),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
                                     items(pageFolders, key = { it.name }) { folder ->
                                         val activeTrack = uiState.activeTrack
@@ -905,17 +950,17 @@ fun LibraryScreen(
                                         val folderIsPlaying = isActiveFolder && uiState.playback.isPlaying
                                         val folderBg by animateColorAsState(
                                             targetValue = if (isActiveFolder) {
-                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f)
+                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
                                             } else {
-                                                MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f)
+                                                MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.68f)
                                             },
                                             label = "folderCardBg",
                                         )
                                         val folderBorder by animateColorAsState(
                                             targetValue = if (isActiveFolder) {
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
                                             } else {
-                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
                                             },
                                             label = "folderCardBorder",
                                         )
@@ -923,7 +968,7 @@ fun LibraryScreen(
                                             onClick = { onOpenFolder(folder.name) },
                                             containerColor = folderBg,
                                             borderColor = folderBorder,
-                                            borderWidth = if (isActiveFolder) 1.6.dp else 1.dp,
+                                            borderWidth = if (isActiveFolder) 1.3.dp else 0.6.dp,
                                             modifier = Modifier.testTag("folder_row_${folder.name}"),
                                         ) {
                                             Row(
@@ -1136,22 +1181,24 @@ fun LibraryScreen(
                                         state = pageTrackListState,
                                         modifier = Modifier.fillMaxSize(),
                                         contentPadding = PaddingValues(
-                                            start = 12.dp,
-                                            end = if (sections.isEmpty()) 12.dp else 30.dp,
-                                            top = 4.dp,
+                                            start = 10.dp,
+                                            end = if (sections.isEmpty()) 10.dp else 28.dp,
+                                            top = 6.dp,
                                             bottom = 18.dp,
                                         ),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
                                         items(pageTracks, key = { it.id }) { t ->
                                             val isActive = t.id == uiState.playback.trackId
+                                            val durationText = remember(t.durationMs, disp.showDuration) {
+                                                if (disp.showDuration && t.durationMs > 0L) formatDuration(t.durationMs) else null
+                                            }
                                             val subtitle = remember(t, disp) {
                                                 buildList {
                                                     if (disp.showArtist && !t.artist.isNullOrBlank()) add(t.artist)
                                                     if (disp.showAlbum && !t.album.isNullOrBlank()) add(t.album)
                                                     if (disp.showFolder && t.folder.isNotBlank()) add(t.folder)
                                                     if (disp.showFilename && t.filename.isNotBlank()) add(t.filename)
-                                                    if (disp.showDuration && t.durationMs > 0L) add(formatDuration(t.durationMs))
                                                     if (disp.showSize && t.sizeBytes > 0L) add(formatFileSize(t.sizeBytes))
                                                 }.joinToString(" · ")
                                             }
@@ -1193,6 +1240,8 @@ fun LibraryScreen(
                                                 track = t,
                                                 showAlbumArt = disp.showAlbumArt,
                                                 savedPositionMs = uiState.savedPositions[t.id] ?: 0L,
+                                                durationText = durationText,
+                                                wrapText = disp.wrapText,
                                             )
                                         }
                                     }

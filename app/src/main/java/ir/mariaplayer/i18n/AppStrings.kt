@@ -246,6 +246,7 @@ data class AppStrings(
     val displayFilename: String,
     val displaySize: String,
     val displayAlbumArt: String,
+    val displayFullTextWrap: String,
     val languageMenu: String,
     val selfTestMenu: String,
     val aboutMenu: String,
@@ -399,6 +400,7 @@ data class AppStrings(
     val dislikedToast: (String) -> String = { t -> "Removed from Favorites: $t" },
     val playlistsHeader: String = "Playlists",
     val studio: SmartStudioStrings = EnglishSmartStudioStrings,
+    val autoPlay: AutoPlayStrings = EnglishAutoPlayStrings,
 )
 
 val EnglishStrings = AppStrings(
@@ -447,6 +449,7 @@ val EnglishStrings = AppStrings(
     displayFilename = "File name",
     displaySize = "File size",
     displayAlbumArt = "Album cover art",
+    displayFullTextWrap = "Full text (word wrap)",
     languageMenu = "Language",
     selfTestMenu = "Self-Test",
     aboutMenu = "About",
@@ -633,6 +636,7 @@ val PersianStrings = AppStrings(
     displayFilename = "نام فایل (Filename)",
     displaySize = "حجم فایل",
     displayAlbumArt = "تصویر کاور آلبوم",
+    displayFullTextWrap = "نمایش کامل متن (چندخطی)",
     languageMenu = "زبان (Language)",
     selfTestMenu = "آزمون خودکار (Self-test)",
     aboutMenu = "درباره برنامه",
@@ -785,6 +789,7 @@ val PersianStrings = AppStrings(
     dislikedToast = { t -> "از محبوب‌ها حذف شد: $t" },
     playlistsHeader = "پلی‌لیست‌ها",
     studio = PersianSmartStudioStrings,
+    autoPlay = PersianAutoPlayStrings,
 )
 
 val TurkishStrings = EnglishStrings.copy(
@@ -829,6 +834,7 @@ val TurkishStrings = EnglishStrings.copy(
     displayFilename = "Dosya adı",
     displaySize = "Dosya boyutu",
     displayAlbumArt = "Albüm kapağı",
+    displayFullTextWrap = "Tam metin (satır kaydırma)",
     languageMenu = "Dil (Language)",
     selfTestMenu = "Kendi Testi",
     aboutMenu = "Hakkında",
@@ -887,6 +893,7 @@ val TurkishStrings = EnglishStrings.copy(
     dislikedToast = { t -> "Favorilerden çıkarıldı: $t" },
     playlistsHeader = "Çalma Listeleri",
     studio = TurkishSmartStudioStrings,
+    autoPlay = TurkishAutoPlayStrings,
 )
 
 val ArabicStrings = EnglishStrings.copy(
@@ -923,6 +930,7 @@ val ArabicStrings = EnglishStrings.copy(
     displayFilename = "اسم الملف",
     displaySize = "حجم الملف",
     displayAlbumArt = "غلاف الألبوم",
+    displayFullTextWrap = "النص الكامل (التفاف النص)",
     languageMenu = "اللغة (Language)",
     selfTestMenu = "الفحص الذاتي",
     aboutMenu = "حول التطبيق",
@@ -979,6 +987,7 @@ val ArabicStrings = EnglishStrings.copy(
     dislikedToast = { t -> "تمت الإزالة من المفضلة: $t" },
     playlistsHeader = "قوائم التشغيل",
     studio = ArabicSmartStudioStrings,
+    autoPlay = ArabicAutoPlayStrings,
 )
 
 fun stringsFor(lang: AppLanguage): AppStrings = when (AppLanguage.resolve(lang)) {

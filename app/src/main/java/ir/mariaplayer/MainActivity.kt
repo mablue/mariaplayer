@@ -58,6 +58,8 @@ import ir.mariaplayer.data.LibraryPrefs
 import ir.mariaplayer.data.SavedNavState
 import ir.mariaplayer.data.Track
 import ir.mariaplayer.i18n.LocalStrings
+import ir.mariaplayer.autoplay.AlarmScheduler
+import ir.mariaplayer.autoplay.AudioDeviceHelper
 import ir.mariaplayer.playback.ACTION_TRACK_DELETED
 import ir.mariaplayer.playback.EXTRA_DELETED_TRACK_ID
 import ir.mariaplayer.playback.EXTRA_DELETED_TRACK_IDS
@@ -65,8 +67,11 @@ import ir.mariaplayer.playback.EXTRA_DELETED_URI
 import ir.mariaplayer.playback.EXTRA_DELETED_URIS
 import ir.mariaplayer.playback.LocalPlaybackRepository
 import ir.mariaplayer.playback.NowPlayingScreen
+import ir.mariaplayer.playback.PlaybackService
 import ir.mariaplayer.playback.rememberPlayerController
 import ir.mariaplayer.ui.AddToPlaylistSheet
+import ir.mariaplayer.ui.AutoPlayHubScreen
+import ir.mariaplayer.ui.CarModeScreen
 import ir.mariaplayer.ui.CollectionRuleEditor
 import ir.mariaplayer.ui.LanguagePickerDialog
 import ir.mariaplayer.ui.LibraryScreen
@@ -133,6 +138,26 @@ private fun AppRoot(
         LaunchedEffect(Unit) { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
     }
 
+    var hasBtPermission by remember {
+        mutableStateOf(AudioDeviceHelper.hasBluetoothConnectPermission(context))
+    }
+    var canExactAlarm by remember {
+        mutableStateOf(AlarmScheduler.canScheduleExactAlarms(context))
+    }
+    val autoPlayLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(autoPlayLifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasBtPermission = AudioDeviceHelper.hasBluetoothConnectPermission(context)
+                canExactAlarm = AlarmScheduler.canScheduleExactAlarms(context)
+                viewModel.refreshLibraryOnResume()
+                viewModel.refreshDetectedDevices()
+            }
+        }
+        autoPlayLifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { autoPlayLifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
     if (!uiState.hasAudioPermission) {
         PermissionScreen(onGranted = { viewModel.onPermissionGranted() })
         return
@@ -145,6 +170,16 @@ private fun AppRoot(
     }
     LaunchedEffect(controller, uiState.tracks) {
         viewModel.seedInitialQueueWhenTracksReady(controller)
+        viewModel.maybeTriggerAppOpenAutoPlay(controller)
+    }
+
+    val autoPlayConfig by viewModel.autoPlayConfig.collectAsStateWithLifecycle()
+    val detectedDevices by viewModel.detectedAudioDevices.collectAsStateWithLifecycle()
+    val btPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasBtPermission = granted || AudioDeviceHelper.hasBluetoothConnectPermission(context)
+        viewModel.refreshDetectedDevices()
     }
 
     DisposableEffect(Unit) {
@@ -182,6 +217,10 @@ private fun AppRoot(
     var lastAutoScrolledFolder by remember { mutableStateOf<String?>(null) }
     var initialPlaybackSeedHandled by remember { mutableStateOf(false) }
     var showSelfTest by rememberSaveable { mutableStateOf(false) }
+    var showAutoPlayHub by rememberSaveable { mutableStateOf(false) }
+    var showCarMode by rememberSaveable { mutableStateOf(false) }
+    var carModeDeviceLabel by rememberSaveable { mutableStateOf<String?>(null) }
+    var returnToCarModeAfterLyrics by rememberSaveable { mutableStateOf(false) }
     var pendingTrackForPlaylist by remember { mutableStateOf<Track?>(null) }
     var pendingPlaylistSourceId by remember { mutableStateOf<String?>(null) }
     var showNewCollectionDialog by remember { mutableStateOf(false) }
@@ -190,6 +229,13 @@ private fun AppRoot(
     var manageTabsFocusId by remember { mutableStateOf<String?>(null) }
     var showDisplayOptionsDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        PlaybackService.carModeTriggerEvents.collect { rule ->
+            carModeDeviceLabel = rule.name
+            showCarMode = true
+        }
+    }
 
     fun openPlaylistPicker(track: Track, fromPlayer: Boolean) {
         val selId = uiState.selectedCollectionId
@@ -526,9 +572,15 @@ private fun AppRoot(
 
     BackHandler(enabled = showSelfTest) { showSelfTest = false }
     BackHandler(enabled = !showSelfTest && uiState.activeScreen == SavedNavState.SCREEN_LYRICS) {
-        val next = if (uiState.lyricsFromNowPlaying) SavedNavState.SCREEN_NOW_PLAYING
-        else SavedNavState.SCREEN_LIBRARY
-        viewModel.setActiveScreen(next, false)
+        if (returnToCarModeAfterLyrics) {
+            returnToCarModeAfterLyrics = false
+            viewModel.setActiveScreen(SavedNavState.SCREEN_LIBRARY, false)
+            showCarMode = true
+        } else {
+            val next = if (uiState.lyricsFromNowPlaying) SavedNavState.SCREEN_NOW_PLAYING
+            else SavedNavState.SCREEN_LIBRARY
+            viewModel.setActiveScreen(next, false)
+        }
     }
     BackHandler(enabled = !showSelfTest && uiState.activeScreen == SavedNavState.SCREEN_NOW_PLAYING) {
         viewModel.setActiveScreen(SavedNavState.SCREEN_LIBRARY, false)
@@ -604,6 +656,70 @@ private fun AppRoot(
         val activeId = uiState.playback.trackId
         when {
             showSelfTest -> SelfTestScreen(onBack = { showSelfTest = false })
+            showCarMode -> CarModeScreen(
+                collections = uiState.collections,
+                favorites = uiState.favorites,
+                activeArt = uiState.activeArt,
+                selectedCollectionId = uiState.selectedCollectionId,
+                connectedDeviceLabel = carModeDeviceLabel ?: detectedDevices.firstOrNull { it.isConnected }?.name,
+                onToggleFavorite = { tid -> viewModel.toggleFavorite(tid) },
+                onSelectAndPlayCollection = { coll -> viewModel.playCollectionInCarMode(coll) },
+                onExitCarMode = {
+                    returnToCarModeAfterLyrics = false
+                    showCarMode = false
+                },
+                activeTrack = uiState.activeTrack,
+                onDeleteTrack = { t ->
+                    val hasRemaining = viewModel.trashTrack(t.id)
+                    Toast.makeText(context, s.movedToTrashToast(t.title), Toast.LENGTH_SHORT).show()
+                    if (!hasRemaining) {
+                        returnToCarModeAfterLyrics = false
+                        showCarMode = false
+                    }
+                },
+                onShareTrack = { t -> shareAudioTracks(listOf(t)) },
+                onOpenLyrics = {
+                    returnToCarModeAfterLyrics = true
+                    showCarMode = false
+                    viewModel.dismissLyricsAlert()
+                    viewModel.setActiveScreen(SavedNavState.SCREEN_LYRICS, lyricsFromNowPlaying = false)
+                },
+                onAddToPlaylist = { t -> openPlaylistPicker(t, fromPlayer = true) },
+            )
+            showAutoPlayHub -> AutoPlayHubScreen(
+                config = autoPlayConfig,
+                detectedDevices = detectedDevices,
+                collections = uiState.collections,
+                allTracks = uiState.tracks.orEmpty(),
+                hasBtConnectPermission = hasBtPermission,
+                canScheduleExactAlarms = canExactAlarm,
+                onRequestBtPermission = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        btPermLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                    }
+                },
+                onOpenExactAlarmSettings = {
+                    AlarmScheduler.openExactAlarmSettingsIntent(context)?.let {
+                        context.startActivity(it)
+                    }
+                },
+                onSetMasterEnabled = { viewModel.setAutoPlayMasterEnabled(it) },
+                onSaveDeviceRule = { viewModel.saveDeviceRule(it) },
+                onDeleteDeviceRule = { viewModel.deleteDeviceRule(it) },
+                onToggleDeviceRule = { r, en -> viewModel.toggleDeviceRule(r, en) },
+                onSaveAlarm = { viewModel.saveAlarm(it) },
+                onDeleteAlarm = { viewModel.deleteAlarm(it) },
+                onToggleAlarm = { id, en -> viewModel.toggleAlarm(id, en) },
+                onTestAlarmNow = { viewModel.testAlarmNow(it) },
+                onSaveSensorRule = { viewModel.saveSensorRule(it) },
+                onUpdateGlobal = { viewModel.updateAutoPlayGlobal(it) },
+                onClearLogs = { viewModel.clearAutoPlayLogs() },
+                onOpenCarMode = {
+                    carModeDeviceLabel = null
+                    showCarMode = true
+                },
+                onBack = { showAutoPlayHub = false },
+            )
             uiState.activeScreen == SavedNavState.SCREEN_NOW_PLAYING -> {
                 NowPlayingScreen(
                     controller = controller,
@@ -634,12 +750,18 @@ private fun AppRoot(
                 LyricsDisplayScreen(
                     controller = controller,
                     onBack = {
-                        val target = if (uiState.lyricsFromNowPlaying) {
-                            SavedNavState.SCREEN_NOW_PLAYING
+                        if (returnToCarModeAfterLyrics) {
+                            returnToCarModeAfterLyrics = false
+                            viewModel.setActiveScreen(SavedNavState.SCREEN_LIBRARY, false)
+                            showCarMode = true
                         } else {
-                            SavedNavState.SCREEN_LIBRARY
+                            val target = if (uiState.lyricsFromNowPlaying) {
+                                SavedNavState.SCREEN_NOW_PLAYING
+                            } else {
+                                SavedNavState.SCREEN_LIBRARY
+                            }
+                            viewModel.setActiveScreen(target, false)
                         }
-                        viewModel.setActiveScreen(target, false)
                     },
                     allTracks = uiState.tracks,
                     favorites = uiState.favorites,
@@ -648,6 +770,7 @@ private fun AppRoot(
                         val hasRemaining = viewModel.trashTrack(t.id)
                         Toast.makeText(context, s.movedToTrashToast(t.title), Toast.LENGTH_SHORT).show()
                         if (!hasRemaining) {
+                            returnToCarModeAfterLyrics = false
                             viewModel.setActiveScreen(SavedNavState.SCREEN_LIBRARY, false)
                         }
                     },
@@ -785,6 +908,12 @@ private fun AppRoot(
                 onActiveTrackFavoriteClick = { t -> viewModel.toggleFavorite(t.id) },
                 onActiveTrackFavoriteLongClick = { t -> openPlaylistPicker(t, fromPlayer = true) },
                 onShareTracks = { tracks -> shareAudioTracks(tracks) },
+                autoPlayArmed = autoPlayConfig.hasAnyArmedAutomation(),
+                onOpenAutoPlayHub = { showAutoPlayHub = true },
+                onOpenCarMode = {
+                    carModeDeviceLabel = null
+                    showCarMode = true
+                },
             )
         }
 

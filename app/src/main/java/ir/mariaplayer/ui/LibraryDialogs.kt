@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ir.mariaplayer.data.ListDisplayPrefs
@@ -43,7 +44,18 @@ fun ListDisplayOptionsDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                DisplayToggleRow(s.displayAlbumArt, prefs.showAlbumArt) {
+                DisplayToggleRow(
+                    label = s.displayFullTextWrap,
+                    checked = prefs.wrapText,
+                    tag = "display_wrap_text_toggle",
+                ) {
+                    onChange(prefs.copy(wrapText = it))
+                }
+                DisplayToggleRow(
+                    label = s.displayAlbumArt,
+                    checked = prefs.showAlbumArt,
+                    tag = "display_album_art_toggle",
+                ) {
                     onChange(prefs.copy(showAlbumArt = it))
                 }
                 DisplayToggleRow(s.displayArtist, prefs.showArtist) {
@@ -76,15 +88,17 @@ fun ListDisplayOptionsDialog(
 private fun DisplayToggleRow(
     label: String,
     checked: Boolean,
+    tag: String? = null,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    val base = Modifier
+        .fillMaxWidth()
+        .minimumInteractiveComponentSize()
+        .clip(RoundedCornerShape(10.dp))
+        .clickable { onCheckedChange(!checked) }
+        .padding(horizontal = 6.dp, vertical = 4.dp)
     Row(
-        Modifier
-            .fillMaxWidth()
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(10.dp))
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+        if (tag != null) base.testTag(tag) else base,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(

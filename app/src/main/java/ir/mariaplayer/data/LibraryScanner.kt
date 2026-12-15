@@ -4,14 +4,25 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resume
 
 object LibraryScanner {
+
+    private val AUDIO_EXTENSIONS = setOf(
+        "mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "alac", "wma", "aiff", "oga",
+    )
 
     fun hasAudioPermission(context: Context): Boolean {
         val perm = requiredPermission()
@@ -24,6 +35,59 @@ object LibraryScanner {
             Manifest.permission.READ_MEDIA_AUDIO
         else
             Manifest.permission.READ_EXTERNAL_STORAGE
+
+    suspend fun nudgeRecentDownloadsMediaScanner(
+        context: Context,
+        knownFilenames: Set<String>,
+    ) = withContext(Dispatchers.IO) {
+        if (!hasAudioPermission(context)) return@withContext
+        val nowMs = System.currentTimeMillis()
+        val recentCutoffMs = nowMs - 30L * 60_000L
+        val dirs = listOfNotNull(
+            @Suppress("DEPRECATION")
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            @Suppress("DEPRECATION")
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
+        )
+        val candidates = ArrayList<String>()
+        fun collectDir(dir: File, depth: Int) {
+            if (candidates.size >= 40) return
+            val children = try {
+                dir.listFiles()
+            } catch (_: SecurityException) {
+                null
+            } ?: return
+            for (f in children) {
+                if (candidates.size >= 40) break
+                if (f.isDirectory && depth < 1) {
+                    collectDir(f, depth + 1)
+                } else if (f.isFile && f.length() > 8_192L && f.lastModified() >= recentCutoffMs) {
+                    val ext = f.extension.lowercase()
+                    if (ext in AUDIO_EXTENSIONS && f.name !in knownFilenames) {
+                        candidates += f.absolutePath
+                    }
+                }
+            }
+        }
+        for (d in dirs) {
+            if (d.exists() && d.isDirectory) collectDir(d, 0)
+        }
+        if (candidates.isEmpty()) return@withContext
+        withTimeoutOrNull(1_500L) {
+            suspendCancellableCoroutine<Unit> { cont ->
+                val remaining = AtomicInteger(candidates.size)
+                MediaScannerConnection.scanFile(
+                    context.applicationContext,
+                    candidates.toTypedArray(),
+                    null,
+                ) { _, _ ->
+                    if (remaining.decrementAndGet() <= 0 && cont.isActive) {
+                        cont.resume(Unit)
+                    }
+                }
+            }
+        }
+    }
 
     suspend fun scan(context: Context): List<Track> = withContext(Dispatchers.IO) {
         val collection: Uri = if (Build.VERSION.SDK_INT >= 29)
@@ -55,7 +119,17 @@ object LibraryScanner {
         base += pathCol
         val projection = base.toTypedArray()
 
-        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
+        val musicOrAudio = "(${MediaStore.Audio.Media.IS_MUSIC} != 0 OR (" +
+            "${MediaStore.Audio.Media.IS_RINGTONE} = 0 AND " +
+            "${MediaStore.Audio.Media.IS_ALARM} = 0 AND " +
+            "${MediaStore.Audio.Media.IS_NOTIFICATION} = 0 AND " +
+            "(${MediaStore.Audio.Media.MIME_TYPE} LIKE 'audio/%' OR ${MediaStore.Audio.Media.MIME_TYPE} = 'application/ogg') AND " +
+            "${MediaStore.Audio.Media.DURATION} >= 15000))"
+        val selection = if (Build.VERSION.SDK_INT >= 29) {
+            "$musicOrAudio AND ${MediaStore.Audio.Media.IS_PENDING} = 0"
+        } else {
+            musicOrAudio
+        }
         val sort = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
 
         val out = ArrayList<Track>()
