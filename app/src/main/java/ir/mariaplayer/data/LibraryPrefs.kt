@@ -79,6 +79,7 @@ data class SavedNavState(
 object LibraryPrefs {
     private val KEY_SORT = stringPreferencesKey("sort")
     private val KEY_SORT_ASC = booleanPreferencesKey("sort_asc")
+    private val KEY_FEED_SORT_OVERRIDES = stringPreferencesKey("feed_sort_overrides")
     private val KEY_LANG = stringPreferencesKey("language")
     private val KEY_FOLDER_VIEW = booleanPreferencesKey("folder_view")
     private val KEY_SHOW_ARTIST = booleanPreferencesKey("disp_artist")
@@ -224,6 +225,75 @@ object LibraryPrefs {
     suspend fun saveSortAscending(context: Context, ascending: Boolean) {
         context.libraryDataStore.edit { it[KEY_SORT_ASC] = ascending }
     }
+
+    internal fun parseFeedSortOverrides(raw: String?): Map<String, Pair<SortMode, Boolean>> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val out = LinkedHashMap<String, Pair<SortMode, Boolean>>(obj.length())
+            obj.keys().forEach { id ->
+                val entry = obj.optJSONObject(id) ?: return@forEach
+                val modeName = entry.optString("m", "")
+                if (modeName.isNotBlank()) {
+                    val mode = SortMode.fromName(modeName)
+                    val asc = entry.optBoolean("a", mode != SortMode.RECENT)
+                    out[id] = mode to asc
+                }
+            }
+            out
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    internal fun encodeFeedSortOverrides(map: Map<String, Pair<SortMode, Boolean>>): String {
+        val obj = JSONObject()
+        map.forEach { (id, pair) ->
+            obj.put(
+                id,
+                JSONObject().apply {
+                    put("m", pair.first.name)
+                    put("a", pair.second)
+                },
+            )
+        }
+        return obj.toString()
+    }
+
+    fun observeFeedSortOverrides(context: Context): Flow<Map<String, Pair<SortMode, Boolean>>> =
+        context.libraryDataStore.data.map { prefs ->
+            parseFeedSortOverrides(prefs[KEY_FEED_SORT_OVERRIDES])
+        }
+
+    suspend fun readFeedSortOverrides(context: Context): Map<String, Pair<SortMode, Boolean>> {
+        val prefs = context.libraryDataStore.data.first()
+        return parseFeedSortOverrides(prefs[KEY_FEED_SORT_OVERRIDES])
+    }
+
+    suspend fun saveFeedSortOverride(
+        context: Context,
+        collectionId: String,
+        mode: SortMode,
+        ascending: Boolean,
+    ) {
+        context.libraryDataStore.edit { prefs ->
+            val current = parseFeedSortOverrides(prefs[KEY_FEED_SORT_OVERRIDES]).toMutableMap()
+            current[collectionId] = mode to ascending
+            prefs[KEY_FEED_SORT_OVERRIDES] = encodeFeedSortOverrides(current)
+        }
+    }
+
+    fun effectiveSortFor(
+        collection: Collection?,
+        globalMode: SortMode,
+        globalAscending: Boolean,
+        feedOverrides: Map<String, Pair<SortMode, Boolean>>,
+    ): Pair<SortMode, Boolean> =
+        if (collection?.isFeed == true) {
+            feedOverrides[collection.id] ?: (SortMode.RECENT to false)
+        } else {
+            globalMode to globalAscending
+        }
 
     fun observeLanguage(context: Context): Flow<AppLanguage> =
         context.libraryDataStore.data.map { prefs ->

@@ -56,9 +56,12 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.CircularProgressIndicator
 import ir.mariaplayer.R
 import ir.mariaplayer.data.Collection
 import ir.mariaplayer.data.CollectionRepository
+import ir.mariaplayer.data.CollectionRule
+import ir.mariaplayer.feeds.FeedSubscription
 import ir.mariaplayer.i18n.LocalStrings
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -441,6 +444,9 @@ fun ManageTabsDialog(
     onAddCollection: () -> Unit,
     onDismiss: () -> Unit,
     initialFocusedId: String? = null,
+    feedSubscriptions: Map<String, FeedSubscription> = emptyMap(),
+    syncingFeedIds: Set<String> = emptySet(),
+    onRefreshFeed: (String) -> Unit = {},
 ) {
     val s = LocalStrings.current
     val fixedFirst = remember(collections) {
@@ -563,12 +569,43 @@ fun ManageTabsDialog(
                                         fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Medium,
                                         softWrap = true,
                                     )
-                                    if (coll.isParametric) {
+                                    val feedRule = coll.rule as? CollectionRule.Feed
+                                    val feedSub = feedRule?.let { feedSubscriptions[it.feedId] }
+                                    if (feedSub != null) {
+                                        Text(
+                                            s.feeds.sourceBadge(feedSub.sourceType),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    } else if (coll.isParametric) {
                                         Text(
                                             s.smartPlaylistTag,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.secondary,
                                         )
+                                    }
+                                }
+                                val feedRuleAction = coll.rule as? CollectionRule.Feed
+                                if (feedRuleAction != null) {
+                                    val isSyncing = feedRuleAction.feedId in syncingFeedIds
+                                    IconButton(
+                                        onClick = { onRefreshFeed(feedRuleAction.feedId) },
+                                        enabled = !isSyncing,
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        if (isSyncing) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                            )
+                                        } else {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_replay),
+                                                contentDescription = s.feeds.refreshNowBtn,
+                                                tint = MaterialTheme.colorScheme.secondary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
                                     }
                                 }
                                 IconButton(

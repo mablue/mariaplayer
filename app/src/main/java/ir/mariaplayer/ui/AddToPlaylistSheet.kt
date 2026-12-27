@@ -72,6 +72,7 @@ fun AddToPlaylistSheet(
         it.id != CollectionRepository.ALL_ID &&
             it.id != CollectionRepository.TRASH_ID &&
             it.id != CollectionRepository.FAVORITES_ID &&
+            !it.isFeed &&
             it.id != effectiveSourceId
     }
     val pool = allTracks ?: tracks

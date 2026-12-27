@@ -16,4 +16,5 @@ data class Track(
     val year: Int = 0,
     val trackNumber: Int = 0,
     val genre: String? = null,
+    val artworkUrl: String? = null,
 )

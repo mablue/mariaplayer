@@ -401,6 +401,7 @@ data class AppStrings(
     val playlistsHeader: String = "Playlists",
     val studio: SmartStudioStrings = EnglishSmartStudioStrings,
     val autoPlay: AutoPlayStrings = EnglishAutoPlayStrings,
+    val feeds: FeedStrings = EnglishFeedStrings,
 )
 
 val EnglishStrings = AppStrings(
@@ -790,6 +791,7 @@ val PersianStrings = AppStrings(
     playlistsHeader = "پلی‌لیست‌ها",
     studio = PersianSmartStudioStrings,
     autoPlay = PersianAutoPlayStrings,
+    feeds = PersianFeedStrings,
 )
 
 val TurkishStrings = EnglishStrings.copy(
@@ -894,6 +896,7 @@ val TurkishStrings = EnglishStrings.copy(
     playlistsHeader = "Çalma Listeleri",
     studio = TurkishSmartStudioStrings,
     autoPlay = TurkishAutoPlayStrings,
+    feeds = TurkishFeedStrings,
 )
 
 val ArabicStrings = EnglishStrings.copy(
@@ -988,6 +991,7 @@ val ArabicStrings = EnglishStrings.copy(
     playlistsHeader = "قوائم التشغيل",
     studio = ArabicSmartStudioStrings,
     autoPlay = ArabicAutoPlayStrings,
+    feeds = ArabicFeedStrings,
 )
 
 fun stringsFor(lang: AppLanguage): AppStrings = when (AppLanguage.resolve(lang)) {

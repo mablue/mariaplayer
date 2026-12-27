@@ -57,6 +57,8 @@ import ir.mariaplayer.data.CollectionRule
 import ir.mariaplayer.data.LibraryPrefs
 import ir.mariaplayer.data.SavedNavState
 import ir.mariaplayer.data.Track
+import ir.mariaplayer.feeds.FeedSourceType
+import ir.mariaplayer.feeds.PlaylistBuilderMode
 import ir.mariaplayer.i18n.LocalStrings
 import ir.mariaplayer.autoplay.AlarmScheduler
 import ir.mariaplayer.autoplay.AudioDeviceHelper
@@ -67,12 +69,14 @@ import ir.mariaplayer.playback.EXTRA_DELETED_URI
 import ir.mariaplayer.playback.EXTRA_DELETED_URIS
 import ir.mariaplayer.playback.LocalPlaybackRepository
 import ir.mariaplayer.playback.NowPlayingScreen
+import ir.mariaplayer.playback.PlaybackNotice
 import ir.mariaplayer.playback.PlaybackService
 import ir.mariaplayer.playback.rememberPlayerController
 import ir.mariaplayer.ui.AddToPlaylistSheet
 import ir.mariaplayer.ui.AutoPlayHubScreen
 import ir.mariaplayer.ui.CarModeScreen
 import ir.mariaplayer.ui.CollectionRuleEditor
+import ir.mariaplayer.ui.FeedEditorDialog
 import ir.mariaplayer.ui.LanguagePickerDialog
 import ir.mariaplayer.ui.LibraryScreen
 import ir.mariaplayer.ui.ListDisplayOptionsDialog
@@ -81,6 +85,7 @@ import ir.mariaplayer.ui.ManageTabsDialog
 import ir.mariaplayer.ui.MariaPlayerTheme
 import ir.mariaplayer.ui.PermissionScreen
 import ir.mariaplayer.ui.SelfTestScreen
+import ir.mariaplayer.ui.UnifiedPlaylistBuilderSheet
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -168,7 +173,7 @@ private fun AppRoot(
         viewModel.bindController(controller)
         onDispose { viewModel.bindController(null) }
     }
-    LaunchedEffect(controller, uiState.tracks) {
+    LaunchedEffect(controller, uiState.tracks, uiState.allFeedTracks) {
         viewModel.seedInitialQueueWhenTracksReady(controller)
         viewModel.maybeTriggerAppOpenAutoPlay(controller)
     }
@@ -223,17 +228,52 @@ private fun AppRoot(
     var returnToCarModeAfterLyrics by rememberSaveable { mutableStateOf(false) }
     var pendingTrackForPlaylist by remember { mutableStateOf<Track?>(null) }
     var pendingPlaylistSourceId by remember { mutableStateOf<String?>(null) }
-    var showNewCollectionDialog by remember { mutableStateOf(false) }
+    var builderMode by remember { mutableStateOf<PlaylistBuilderMode?>(null) }
+    var prefillFeedUrl by remember { mutableStateOf<String?>(null) }
+    var feedCollectionToEdit by remember { mutableStateOf<Collection?>(null) }
     var collectionToEdit by remember { mutableStateOf<Collection?>(null) }
     var showManageTabsDialog by remember { mutableStateOf(false) }
     var manageTabsFocusId by remember { mutableStateOf<String?>(null) }
     var showDisplayOptionsDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
 
+    val combinedTracks = remember(uiState.tracks, uiState.allFeedTracks) {
+        uiState.tracks.orEmpty() + uiState.allFeedTracks
+    }
+    val feedSubscriptionsById = remember(uiState.feedConfig.feeds) {
+        uiState.feedConfig.feeds.associateBy { it.id }
+    }
+
     LaunchedEffect(Unit) {
         PlaybackService.carModeTriggerEvents.collect { rule ->
             carModeDeviceLabel = rule.name
             showCarMode = true
+        }
+    }
+
+    LaunchedEffect(viewModel.playbackRepository) {
+        viewModel.playbackRepository.notices.collect { notice ->
+            when (notice) {
+                PlaybackNotice.OFFLINE_STREAM -> {
+                    snackbarHostState.showSnackbar(
+                        message = s.feeds.playbackOfflineError,
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        PlaybackService.playbackErrorEvents.collect { kind ->
+            when (kind) {
+                PlaybackService.PlaybackErrorKind.NETWORK -> {
+                    snackbarHostState.showSnackbar(
+                        message = s.feeds.playbackNetworkPaused,
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            }
         }
     }
 
@@ -244,12 +284,17 @@ private fun AppRoot(
                 selId != CollectionRepository.TRASH_ID &&
                 uiState.tracks?.let { all ->
                     val coll = uiState.collections.firstOrNull { it.id == selId }
+                    val feedTracksById = uiState.feedConfig.cachedEpisodes.mapValues { (fid, eps) ->
+                        val sub = feedSubscriptionsById[fid]
+                        eps.map { it.toTrack(sub?.label.orEmpty(), sub?.sourceType ?: FeedSourceType.PODCAST_RSS) }
+                    }
                     coll != null && CollectionRepository.resolveTracks(
                         allTracks = all,
                         collection = coll,
                         trashedIds = uiState.trashedIds,
                         blacklistedIds = uiState.blacklistedIds,
                         evalContext = uiState.ruleEvalContext,
+                        feedTracksByFeedId = feedTracksById,
                     ).any { it.id == track.id }
                 } == true
             if (inCurrentTab) selId else CollectionRepository.ALL_ID
@@ -262,7 +307,20 @@ private fun AppRoot(
 
     fun shareAudioTracks(tracks: List<Track>) {
         if (tracks.isEmpty()) return
-        val intent = if (tracks.size == 1) {
+        val hasRemote = tracks.any {
+            it.contentUri.startsWith("http://", true) || it.contentUri.startsWith("https://", true)
+        }
+        val intent = if (hasRemote) {
+            val textBody = tracks.joinToString("\n\n") { t ->
+                val artistPart = t.artist?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                "${t.title}$artistPart\n${t.contentUri}"
+            }
+            Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, tracks.first().title)
+                putExtra(Intent.EXTRA_TEXT, textBody)
+            }
+        } else if (tracks.size == 1) {
             Intent(Intent.ACTION_SEND).apply {
                 type = "audio/*"
                 putExtra(Intent.EXTRA_STREAM, Uri.parse(tracks[0].contentUri))
@@ -622,13 +680,25 @@ private fun AppRoot(
         ManageTabsDialog(
             collections = uiState.collections,
             onReorder = { viewModel.reorderCollections(it) },
-            onEditCollection = { collectionToEdit = it },
-            onAddCollection = { showNewCollectionDialog = true },
+            onEditCollection = { coll ->
+                if (coll.rule is CollectionRule.Feed) {
+                    feedCollectionToEdit = coll
+                } else {
+                    collectionToEdit = coll
+                }
+            },
+            onAddCollection = {
+                prefillFeedUrl = null
+                builderMode = PlaylistBuilderMode.LOCAL_SMART
+            },
             onDismiss = {
                 showManageTabsDialog = false
                 manageTabsFocusId = null
             },
             initialFocusedId = manageTabsFocusId,
+            feedSubscriptions = feedSubscriptionsById,
+            syncingFeedIds = uiState.syncingFeedIds,
+            onRefreshFeed = { fid -> viewModel.refreshFeed(fid) },
         )
     }
 
@@ -690,7 +760,7 @@ private fun AppRoot(
                 config = autoPlayConfig,
                 detectedDevices = detectedDevices,
                 collections = uiState.collections,
-                allTracks = uiState.tracks.orEmpty(),
+                allTracks = combinedTracks,
                 hasBtConnectPermission = hasBtPermission,
                 canScheduleExactAlarms = canExactAlarm,
                 onRequestBtPermission = {
@@ -728,7 +798,7 @@ private fun AppRoot(
                         viewModel.dismissLyricsAlert()
                         viewModel.setActiveScreen(SavedNavState.SCREEN_LYRICS, lyricsFromNowPlaying = true)
                     },
-                    allTracks = uiState.tracks,
+                    allTracks = combinedTracks,
                     favorites = uiState.favorites,
                     onToggleFavorite = { tid -> viewModel.toggleFavorite(tid) },
                     onDeleteRequest = { t ->
@@ -763,7 +833,7 @@ private fun AppRoot(
                             viewModel.setActiveScreen(target, false)
                         }
                     },
-                    allTracks = uiState.tracks,
+                    allTracks = combinedTracks,
                     favorites = uiState.favorites,
                     onToggleFavorite = { tid -> viewModel.toggleFavorite(tid) },
                     onDeleteRequest = { t ->
@@ -848,8 +918,17 @@ private fun AppRoot(
                     }
                     viewModel.selectCollection(coll.id)
                 },
-                onAddCollection = { showNewCollectionDialog = true },
-                onLongPressCollection = { collectionToEdit = it },
+                onAddCollection = {
+                    prefillFeedUrl = null
+                    builderMode = PlaylistBuilderMode.LOCAL_SMART
+                },
+                onLongPressCollection = { coll ->
+                    if (coll.rule is CollectionRule.Feed) {
+                        feedCollectionToEdit = coll
+                    } else {
+                        collectionToEdit = coll
+                    }
+                },
                 onDeleteRequest = { t ->
                     viewModel.trashTrack(t.id)
                     scope.launch {
@@ -864,11 +943,16 @@ private fun AppRoot(
                     }
                 },
                 onPermanentDeleteRequest = { t ->
-                    context.startActivity(Intent(context, DeleteActivity::class.java).apply {
-                        putExtra(DeleteActivity.EXTRA_URI, t.contentUri)
-                        putExtra(DeleteActivity.EXTRA_TITLE, t.title)
-                        putExtra(EXTRA_DELETED_TRACK_ID, t.id)
-                    })
+                    if (t.id < 0L || t.contentUri.startsWith("http://", true) || t.contentUri.startsWith("https://", true)) {
+                        viewModel.restoreTrack(t.id)
+                        viewModel.trashTrack(t.id)
+                    } else {
+                        context.startActivity(Intent(context, DeleteActivity::class.java).apply {
+                            putExtra(DeleteActivity.EXTRA_URI, t.contentUri)
+                            putExtra(DeleteActivity.EXTRA_TITLE, t.title)
+                            putExtra(EXTRA_DELETED_TRACK_ID, t.id)
+                        })
+                    }
                 },
                 onRestoreRequest = { t ->
                     viewModel.restoreTrack(t.id)
@@ -914,6 +998,25 @@ private fun AppRoot(
                     carModeDeviceLabel = null
                     showCarMode = true
                 },
+                onOpenPlaylistBuilder = { mode ->
+                    prefillFeedUrl = null
+                    builderMode = mode
+                },
+                onPlaySearchTracks = { list, clicked ->
+                    viewModel.playbackRepository.playOrToggleTrack(list, clicked)
+                },
+                onSubscribeDirectoryEntry = { entry ->
+                    viewModel.saveFeedPlaylist(
+                        label = "${entry.emoji} ${entry.title}",
+                        sourceType = entry.sourceType,
+                        urls = entry.urls,
+                        artworkUrl = entry.artworkUrl,
+                        description = entry.description.ifBlank { entry.author },
+                    )
+                },
+                onOpenFeedCollectionById = { colId -> viewModel.selectCollection(colId) },
+                onRefreshFeed = { fid -> viewModel.refreshFeed(fid) },
+                onEditFeedCollection = { coll -> feedCollectionToEdit = coll },
             )
         }
 
@@ -921,7 +1024,7 @@ private fun AppRoot(
             AddToPlaylistSheet(
                 tracks = listOf(pending),
                 workScope = scope,
-                allTracks = uiState.tracks,
+                allTracks = combinedTracks,
                 trashedIds = uiState.trashedIds,
                 sourceCollectionId = pendingPlaylistSourceId,
             ) {
@@ -930,27 +1033,89 @@ private fun AppRoot(
             }
         }
 
-        if (showNewCollectionDialog) {
-            CollectionRuleEditor(
-                title = s.newSmartListTitle,
-                initialLabel = "",
-                initialRule = CollectionRule.Manual(emptyList()),
-                initialExclude = false,
+        builderMode?.let { mode ->
+            UnifiedPlaylistBuilderSheet(
+                initialMode = mode,
+                initialFeedUrl = prefillFeedUrl,
                 allTracks = uiState.tracks,
                 trashedIds = uiState.trashedIds,
                 availableFolders = uiState.folders,
                 evalContext = uiState.ruleEvalContext,
-                confirmLabel = s.createLabel,
-                onDismiss = { showNewCollectionDialog = false },
-                onSave = { label, rule, exclude ->
+                feedConfig = uiState.feedConfig,
+                isSyncingAny = uiState.syncingFeedIds.isNotEmpty(),
+                onSetGlobalSyncHours = { hrs -> viewModel.setGlobalFeedSyncInterval(hrs) },
+                onRefreshAllFeeds = { viewModel.refreshAllFeeds() },
+                onCreateLocalCollection = { label, rule, exclude ->
                     viewModel.createCollection(label, rule, exclude)
-                    showNewCollectionDialog = false
+                    builderMode = null
+                    prefillFeedUrl = null
+                },
+                onSaveOnlineFeed = { label, sourceType, urls, syncHours, preloaded ->
+                    viewModel.saveFeedPlaylist(
+                        label = label,
+                        sourceType = sourceType,
+                        urls = urls,
+                        autoSyncHours = syncHours,
+                        preloadedResult = preloaded,
+                    )
+                    builderMode = null
+                    prefillFeedUrl = null
+                },
+                onSubscribeEntry = { entry ->
+                    viewModel.saveFeedPlaylist(
+                        label = "${entry.emoji} ${entry.title}",
+                        sourceType = entry.sourceType,
+                        urls = entry.urls,
+                        artworkUrl = entry.artworkUrl,
+                        description = entry.description.ifBlank { entry.author },
+                    )
+                    builderMode = null
+                    prefillFeedUrl = null
+                },
+                onOpenExistingFeedTab = { colId ->
+                    viewModel.selectCollection(colId)
+                    builderMode = null
+                    prefillFeedUrl = null
+                },
+                onDismiss = {
+                    builderMode = null
+                    prefillFeedUrl = null
+                },
+            )
+        }
+
+        feedCollectionToEdit?.let { editColl ->
+            val editFeedId = (editColl.rule as? CollectionRule.Feed)?.feedId
+            val editSub = editFeedId?.let { feedSubscriptionsById[it] }
+            FeedEditorDialog(
+                initialCollectionId = editColl.id,
+                initialSubscription = editSub,
+                prefillUrl = null,
+                globalSyncHours = uiState.feedConfig.globalSyncIntervalHours,
+                onDismiss = { feedCollectionToEdit = null },
+                onSave = { colId, fid, label, sourceType, urls, syncHours, preloaded ->
+                    viewModel.saveFeedPlaylist(
+                        existingCollectionId = colId,
+                        existingFeedId = fid,
+                        label = label,
+                        sourceType = sourceType,
+                        urls = urls,
+                        autoSyncHours = syncHours,
+                        preloadedResult = preloaded,
+                    )
+                    feedCollectionToEdit = null
+                },
+                onDelete = {
+                    viewModel.deleteCollection(editColl.id)
+                    feedCollectionToEdit = null
                 },
             )
         }
 
         val ruleEditorCollection = collectionToEdit?.takeUnless {
-            it.id == CollectionRepository.ALL_ID || it.id == CollectionRepository.TRASH_ID
+            it.id == CollectionRepository.ALL_ID ||
+                it.id == CollectionRepository.TRASH_ID ||
+                it.rule is CollectionRule.Feed
         }
         ruleEditorCollection?.let { coll ->
             CollectionRuleEditor(

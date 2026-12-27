@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
@@ -22,6 +23,7 @@ import androidx.media3.session.MediaController
 import ir.mariaplayer.data.PlaybackPrefs
 import ir.mariaplayer.data.ResumeState
 import ir.mariaplayer.data.Track
+import ir.mariaplayer.feeds.NetworkStatus
 import ir.mariaplayer.util.PlaybackDiagnostics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,8 +32,11 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -48,6 +53,7 @@ data class PlaybackSnapshot(
     val title: String = "",
     val artist: String = "",
     val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val hasPrev: Boolean = false,
@@ -61,6 +67,10 @@ data class PlaybackSnapshot(
     val sleepEndOfTrack: Boolean = false,
 )
 
+enum class PlaybackNotice {
+    OFFLINE_STREAM,
+}
+
 val LocalPlaybackRepository = compositionLocalOf<PlaybackRepository?> { null }
 
 @OptIn(UnstableApi::class)
@@ -70,6 +80,9 @@ class PlaybackRepository(private val context: Context) {
     private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow(PlaybackSnapshot())
     val state: StateFlow<PlaybackSnapshot> = _state.asStateFlow()
+
+    private val _notices = MutableSharedFlow<PlaybackNotice>(extraBufferCapacity = 4)
+    val notices: SharedFlow<PlaybackNotice> = _notices.asSharedFlow()
 
     private var controller: MediaController? = null
     private var listener: Player.Listener? = null
@@ -254,6 +267,20 @@ class PlaybackRepository(private val context: Context) {
 
     suspend fun readSavedModes(): ir.mariaplayer.data.PlaybackModes = PlaybackPrefs.readModes(context)
 
+    private fun canStreamUri(uri: String?): Boolean {
+        if (!NetworkStatus.isRemoteHttpUri(uri)) return true
+        if (NetworkStatus.isNetworkAvailable(context)) return true
+        _notices.tryEmit(PlaybackNotice.OFFLINE_STREAM)
+        return false
+    }
+
+    private suspend fun canReachStreamUri(uri: String?): Boolean {
+        if (!NetworkStatus.isRemoteHttpUri(uri)) return true
+        if (NetworkStatus.canReachRemoteUri(context, uri)) return true
+        _notices.tryEmit(PlaybackNotice.OFFLINE_STREAM)
+        return false
+    }
+
     fun seedInitialQueueIfEmpty(
         tracks: List<Track>,
         startIndex: Int,
@@ -271,7 +298,9 @@ class PlaybackRepository(private val context: Context) {
         c.setMediaItems(tracks.map(::toMediaItem), startIndex, safePos)
         c.shuffleModeEnabled = shuffleEnabled
         c.repeatMode = repeatMode
-        c.prepare()
+        if (!NetworkStatus.isRemoteHttpUri(target.contentUri)) {
+            c.prepare()
+        }
     }
 
     fun playOrToggleTrack(tracks: List<Track>, clickedTrack: Track) {
@@ -282,21 +311,38 @@ class PlaybackRepository(private val context: Context) {
             if (targetIdx >= 0 && !queueMatchesTracks(c, tracks)) {
                 syncQueueAroundCurrent(c, tracks, targetIdx)
             }
-            when {
-                c.playbackState == Player.STATE_ENDED -> {
+            if (c.isPlaying) {
+                c.pause()
+                updateSnapshot(c)
+                return
+            }
+            if (!canStreamUri(clickedTrack.contentUri)) return
+            if (NetworkStatus.isRemoteHttpUri(clickedTrack.contentUri) && c.playbackState == Player.STATE_IDLE) {
+                scope.launch {
+                    val active = controller ?: return@launch
+                    if (!canReachStreamUri(clickedTrack.contentUri)) return@launch
+                    if (active.playbackState == Player.STATE_IDLE) active.prepare()
+                    active.play()
+                    updateSnapshot(active)
+                }
+                return
+            }
+            when (c.playbackState) {
+                Player.STATE_ENDED -> {
                     c.seekTo(0L)
                     c.play()
                 }
-                c.playbackState == Player.STATE_IDLE -> {
+                Player.STATE_IDLE -> {
                     c.prepare()
                     c.play()
                 }
-                c.isPlaying -> c.pause()
                 else -> c.play()
             }
             updateSnapshot(c)
             return
         }
+
+        if (!canStreamUri(clickedTrack.contentUri)) return
 
         val idx = tracks.indexOfFirst { it.id == clickedTrack.id }
         if (idx < 0) return
@@ -313,6 +359,7 @@ class PlaybackRepository(private val context: Context) {
             val saved = PlaybackPrefs.readPosition(context, clickedTrack.id) ?: 0L
             val resumePos = sanitizeResumePosition(saved, clickedTrack.durationMs)
             val currentController = controller ?: return@launch
+            if (!canReachStreamUri(clickedTrack.contentUri)) return@launch
             pendingResumeTrackId = clickedTrack.id
             pendingResumePosMs = resumePos
             pendingResumeUntilMs = SystemClock.elapsedRealtime() + 2_500L
@@ -331,6 +378,20 @@ class PlaybackRepository(private val context: Context) {
         val c = controller ?: return
         if (tracks.isEmpty() || startIndex !in tracks.indices) return
         val first = tracks[startIndex]
+        if (!canStreamUri(first.contentUri)) return
+        if (NetworkStatus.isRemoteHttpUri(first.contentUri)) {
+            scope.launch {
+                val active = controller ?: return@launch
+                if (!canReachStreamUri(first.contentUri)) return@launch
+                startImmediateQueue(active, tracks, startIndex)
+            }
+            return
+        }
+        startImmediateQueue(c, tracks, startIndex)
+    }
+
+    private fun startImmediateQueue(c: MediaController, tracks: List<Track>, startIndex: Int) {
+        val first = tracks[startIndex]
         abStartMs = null
         abEndMs = null
         pendingResumeTrackId = first.id
@@ -346,11 +407,25 @@ class PlaybackRepository(private val context: Context) {
 
     fun togglePlayPause() {
         val c = controller ?: return
-        if (c.isPlaying) c.pause()
-        else {
-            if (c.playbackState == Player.STATE_IDLE) c.prepare()
-            c.play()
+        if (c.isPlaying) {
+            c.pause()
+            updateSnapshot(c)
+            return
         }
+        val curUri = c.currentMediaItem?.localConfiguration?.uri?.toString()
+        if (!canStreamUri(curUri)) return
+        if (NetworkStatus.isRemoteHttpUri(curUri) && c.playbackState == Player.STATE_IDLE) {
+            scope.launch {
+                val active = controller ?: return@launch
+                if (!canReachStreamUri(curUri)) return@launch
+                if (active.playbackState == Player.STATE_IDLE) active.prepare()
+                active.play()
+                updateSnapshot(active)
+            }
+            return
+        }
+        if (c.playbackState == Player.STATE_IDLE) c.prepare()
+        c.play()
         updateSnapshot(c)
     }
 
@@ -371,12 +446,56 @@ class PlaybackRepository(private val context: Context) {
 
     fun skipNext() {
         val c = controller ?: return
-        if (c.hasNextMediaItem()) c.seekToNextMediaItem()
+        if (!c.hasNextMediaItem()) return
+        val nextIdx = c.nextMediaItemIndex
+        val nextUri = if (nextIdx in 0 until c.mediaItemCount) {
+            c.getMediaItemAt(nextIdx).localConfiguration?.uri?.toString()
+        } else null
+        if (!canStreamUri(nextUri)) {
+            if (c.isPlaying) c.pause()
+            updateSnapshot(c)
+            return
+        }
+        if (NetworkStatus.isRemoteHttpUri(nextUri)) {
+            scope.launch {
+                val active = controller ?: return@launch
+                if (!canReachStreamUri(nextUri)) {
+                    if (active.isPlaying) active.pause()
+                    updateSnapshot(active)
+                    return@launch
+                }
+                if (active.hasNextMediaItem()) active.seekToNextMediaItem()
+            }
+            return
+        }
+        c.seekToNextMediaItem()
     }
 
     fun skipPrevious() {
         val c = controller ?: return
-        if (c.hasPreviousMediaItem()) c.seekToPreviousMediaItem()
+        if (!c.hasPreviousMediaItem()) return
+        val prevIdx = c.previousMediaItemIndex
+        val prevUri = if (prevIdx in 0 until c.mediaItemCount) {
+            c.getMediaItemAt(prevIdx).localConfiguration?.uri?.toString()
+        } else null
+        if (!canStreamUri(prevUri)) {
+            if (c.isPlaying) c.pause()
+            updateSnapshot(c)
+            return
+        }
+        if (NetworkStatus.isRemoteHttpUri(prevUri)) {
+            scope.launch {
+                val active = controller ?: return@launch
+                if (!canReachStreamUri(prevUri)) {
+                    if (active.isPlaying) active.pause()
+                    updateSnapshot(active)
+                    return@launch
+                }
+                if (active.hasPreviousMediaItem()) active.seekToPreviousMediaItem()
+            }
+            return
+        }
+        c.seekToPreviousMediaItem()
     }
 
     /**
@@ -445,6 +564,26 @@ class PlaybackRepository(private val context: Context) {
     fun toggleShuffle(visibleTracks: List<Track> = emptyList()) {
         val c = controller ?: return
         if (c.mediaItemCount == 0 && visibleTracks.isNotEmpty()) {
+            val first = visibleTracks.first()
+            if (!canStreamUri(first.contentUri)) return
+            if (NetworkStatus.isRemoteHttpUri(first.contentUri)) {
+                scope.launch {
+                    val active = controller ?: return@launch
+                    if (!canReachStreamUri(first.contentUri)) return@launch
+                    if (active.mediaItemCount == 0) {
+                        active.setMediaItems(visibleTracks.map(::toMediaItem), 0, 0L)
+                        active.repeatMode = Player.REPEAT_MODE_ALL
+                        active.prepare()
+                        active.shuffleModeEnabled = true
+                        active.play()
+                        val shuf = active.shuffleModeEnabled
+                        val rep = active.repeatMode
+                        saveScope.launch { PlaybackPrefs.saveModes(context, shuf, rep) }
+                        updateSnapshot(active)
+                    }
+                }
+                return
+            }
             c.setMediaItems(visibleTracks.map(::toMediaItem), 0, 0L)
             c.repeatMode = Player.REPEAT_MODE_ALL
             c.prepare()
@@ -532,13 +671,16 @@ class PlaybackRepository(private val context: Context) {
 
     private fun updateSnapshot(c: MediaController) {
         val remainingSleep = sleepDeadlineMs?.let { max(0L, it - SystemClock.elapsedRealtime()) }
+        val metaDuration = c.currentMediaItem?.mediaMetadata?.extras?.getLong("durationMs") ?: 0L
+        val resolvedDuration = c.duration.takeIf { it > 0L } ?: metaDuration
         _state.value = PlaybackSnapshot(
             trackId = c.currentMediaItem?.mediaId?.toLongOrNull(),
             title = c.mediaMetadata.title?.toString() ?: "",
             artist = c.mediaMetadata.artist?.toString() ?: "",
             isPlaying = c.isPlaying,
+            isBuffering = c.playbackState == Player.STATE_BUFFERING && c.playWhenReady,
             positionMs = c.currentPosition.coerceAtLeast(0L),
-            durationMs = c.duration.coerceAtLeast(0L),
+            durationMs = resolvedDuration.coerceAtLeast(0L),
             hasPrev = c.hasPreviousMediaItem(),
             hasNext = c.hasNextMediaItem(),
             shuffleEnabled = c.shuffleModeEnabled,
@@ -742,8 +884,8 @@ class PlaybackRepository(private val context: Context) {
         }
     }
 
-    private fun toMediaItem(t: Track): MediaItem =
-        MediaItem.Builder()
+    private fun toMediaItem(t: Track): MediaItem {
+        val builder = MediaItem.Builder()
             .setMediaId(t.id.toString())
             .setUri(t.contentUri)
             .setMediaMetadata(
@@ -756,7 +898,14 @@ class PlaybackRepository(private val context: Context) {
                     })
                     .build()
             )
-            .build()
+        val cleanUri = t.contentUri.substringBefore('?').lowercase()
+        if (t.mimeType.equals(MimeTypes.APPLICATION_M3U8, ignoreCase = true) ||
+            cleanUri.endsWith(".m3u8")
+        ) {
+            builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        }
+        return builder.build()
+    }
 }
 
 @Composable

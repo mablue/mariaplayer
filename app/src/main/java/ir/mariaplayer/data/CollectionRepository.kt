@@ -24,6 +24,10 @@ object CollectionRepository {
     const val PODCASTS_ID   = "podcasts"
     const val AUDIOBOOKS_ID = "audiobooks"
     const val UNPLAYED_ID   = "unplayed"
+    const val FEED_JADI_ID  = "feedcol_radiogeek"
+    const val FEED_MASOUD_ID = "feedcol_masoudsoft"
+    const val FEED_ROKH_TG_ID = "feedcol_rokh_telegram"
+    const val FEED_MABLUE_ID = "feedcol_mablue"
     const val TRASH_ID      = "trash"
 
     private val TRASH_KEY = stringSetPreferencesKey("trash_ids")
@@ -182,6 +186,7 @@ object CollectionRepository {
             PODCASTS_ID to ("Podcasts" to "🎙️"),
             AUDIOBOOKS_ID to ("Audiobooks" to "📚"),
             TRASH_ID to ("Trash" to "🗑️"),
+            FEED_MASOUD_ID to ("🛸 masoudsoftpodcast" to "🎧 موزیک ایرانی"),
         )
         val raw = context.collectionStore.data.first()[KEY] ?: return
         var changed = false
@@ -247,6 +252,63 @@ object CollectionRepository {
             ))
         }
         return id
+    }
+
+    suspend fun ensureFeedCollections(
+        context: Context,
+        feeds: List<Triple<String, String, String>>,
+        sortOrderStart: Int = 20,
+    ) {
+        if (feeds.isEmpty()) return
+        context.collectionStore.edit { p ->
+            val current = decode(p[KEY].orEmpty())
+            val existingFeedIds = current.mapNotNull { (it.rule as? CollectionRule.Feed)?.feedId }.toSet()
+            val existingColIds = current.mapTo(HashSet()) { it.id }
+            val additions = mutableListOf<Collection>()
+            var nextOrder = (current.filter { it.id != TRASH_ID }.maxOfOrNull { it.sortOrder } ?: sortOrderStart) + 1
+            val now = System.currentTimeMillis()
+            for ((colId, feedId, label) in feeds) {
+                if (feedId !in existingFeedIds && colId !in existingColIds) {
+                    additions += Collection(
+                        id = colId,
+                        label = label,
+                        rule = CollectionRule.Feed(feedId),
+                        isSystem = false,
+                        sortOrder = nextOrder++,
+                        createdAt = now,
+                        updatedAt = now,
+                    )
+                }
+            }
+            if (additions.isNotEmpty()) {
+                p[KEY] = encode(current + additions)
+            }
+        }
+    }
+
+    suspend fun createFeedCollection(
+        context: Context,
+        collectionId: String,
+        feedId: String,
+        label: String,
+    ): String {
+        val now = System.currentTimeMillis()
+        context.collectionStore.edit { p ->
+            val current = decode(p[KEY].orEmpty())
+            if (current.any { it.id == collectionId }) return@edit
+            val order = (current.filter { it.id != TRASH_ID }.maxOfOrNull { it.sortOrder } ?: 19) + 1
+            p[KEY] = encode(
+                current + Collection(
+                    id = collectionId,
+                    label = label.trim().ifBlank { "Podcast" },
+                    rule = CollectionRule.Feed(feedId),
+                    sortOrder = order,
+                    createdAt = now,
+                    updatedAt = now,
+                )
+            )
+        }
+        return collectionId
     }
 
     suspend fun update(
@@ -699,11 +761,14 @@ object CollectionRepository {
         blacklistedIds: Set<Long> = emptySet(),
         excludeIds: Set<Long> = emptySet(),
         evalContext: RuleEvalContext = RuleEvalContext.EMPTY,
+        feedTracksByFeedId: Map<String, List<Track>> = emptyMap(),
     ): List<Track> {
         if (collection.id == TRASH_ID) {
-            return allTracks.filter { it.id in trashedIds && it.id !in blacklistedIds }
+            val allPool = if (feedTracksByFeedId.isEmpty()) allTracks
+            else (allTracks + feedTracksByFeedId.values.flatten()).distinctBy { it.id }
+            return allPool.filter { it.id in trashedIds && it.id !in blacklistedIds }
         }
-        // ALL tab always displays every non-trashed track without exception.
+        // ALL tab always displays every non-trashed local track without exception.
         if (collection.id == ALL_ID) {
             return allTracks.filter { it.id !in trashedIds && it.id !in blacklistedIds }
         }
@@ -713,8 +778,19 @@ object CollectionRepository {
         }
         val base = when (val r = collection.rule) {
             is CollectionRule.All -> allTracks
+            is CollectionRule.Feed -> {
+                val feedList = feedTracksByFeedId[r.feedId].orEmpty()
+                if (collection.pinnedTrackIds.isEmpty()) feedList
+                else {
+                    val existing = feedList.mapTo(HashSet()) { it.id }
+                    val extras = allTracks.filter { it.id in collection.pinnedTrackIds && it.id !in existing }
+                    feedList + extras
+                }
+            }
             is CollectionRule.Manual -> {
-                val byId = allTracks.associateBy { it.id }
+                val pool = if (feedTracksByFeedId.isEmpty()) allTracks
+                else (allTracks + feedTracksByFeedId.values.flatten())
+                val byId = pool.associateBy { it.id }
                 val primary = r.trackIds.mapNotNull { byId[it] }
                 if (collection.pinnedTrackIds.isEmpty()) primary
                 else {
@@ -789,6 +865,7 @@ object CollectionRepository {
         when (rule) {
             is CollectionRule.All -> put("type", "all")
             is CollectionRule.Manual -> { put("type", "manual"); put("trackIds", JSONArray(rule.trackIds)) }
+            is CollectionRule.Feed -> { put("type", "feed"); put("feedId", rule.feedId) }
             is CollectionRule.Duration -> {
                 put("type", "duration")
                 if (rule.minMs == null) put("minMs", JSONObject.NULL) else put("minMs", rule.minMs)
@@ -879,6 +956,7 @@ object CollectionRepository {
 
     private fun decodeRule(o: JSONObject): CollectionRule = when (o.optString("type")) {
         "all" -> CollectionRule.All
+        "feed" -> CollectionRule.Feed(o.optString("feedId", ""))
         "manual" -> {
             val ids = o.optJSONArray("trackIds") ?: JSONArray()
             val list = ArrayList<Long>(ids.length())

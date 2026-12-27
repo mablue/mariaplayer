@@ -27,6 +27,13 @@ import ir.mariaplayer.data.QueryNormalizer
 import ir.mariaplayer.data.RuleEvalContext
 import ir.mariaplayer.data.SortMode
 import ir.mariaplayer.data.Track
+import ir.mariaplayer.feeds.FeedJson
+import ir.mariaplayer.feeds.FeedParsersAndFetcher
+import ir.mariaplayer.feeds.FeedRepository
+import ir.mariaplayer.feeds.FeedSourceType
+import ir.mariaplayer.feeds.FeedSubscription
+import ir.mariaplayer.feeds.FeedSyncPolicy
+import ir.mariaplayer.feeds.PodcastDirectory
 import ir.mariaplayer.playback.PlaybackService
 import java.util.Calendar
 import kotlin.random.Random
@@ -302,6 +309,60 @@ object VirtualStressTester {
             check(queue[startIdx].id == targetId) { "specificTrackId miss" }
             check(queue.none { it.id in fx.trashedIds }) { "trashed track in alarm queue" }
             "queue=${queue.size} tracks · targetIdx=$startIdx"
+        }
+
+        test("Feeds: RSS + Telegram + GitHub parsers (offline)") {
+            val rssXml = """
+                <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+                  <channel><title>رادیو جادی</title>
+                    <item><title>قسمت اول</title><itunes:duration>10:30</itunes:duration>
+                      <enclosure url="https://cdn.test/ep1.mp3" type="audio/mpeg"/>
+                    </item>
+                  </channel>
+                </rss>
+            """.trimIndent()
+            val rssRes = FeedParsersAndFetcher.parseRssOrAtom("f_rss", rssXml)
+            check(rssRes.episodes.size == 1 && rssRes.episodes[0].durationMs == 630_000L) { "rss fail" }
+
+            val tgHtml = """<div class="tgme_widget_message_wrap"><div class="tgme_widget_message_audio_title">Post</div><audio src="https://cdn.t.me/a.ogg"></audio></div>"""
+            val tgRes = FeedParsersAndFetcher.parseTelegramPublicHtml("f_tg", tgHtml, "https://t.me/s/masoudsoftpodcast")
+            check(tgRes.episodes.size == 1 && FeedParsersAndFetcher.normalizeTelegramUrl("@masoudsoftpodcast") == "https://t.me/s/masoudsoftpodcast") { "tg fail" }
+
+            val ghUrl = "https://github.com/mablue/mablue.github.io/tree/main/media/podcast"
+            val ghLoc = FeedParsersAndFetcher.parseGitHubTreeUrl(ghUrl)!!
+            val ghEps = FeedParsersAndFetcher.parseGitHubTreeHtml(
+                "f_gh",
+                """<a href="/mablue/mablue.github.io/blob/main/media/podcast/show.mp3">show</a>""",
+                ghLoc,
+                "Mablue",
+            )
+            check(ghEps.size == 1 && ghEps[0].audioUrl.contains("raw.githubusercontent.com")) { "github fail" }
+            "RSS+TG+GH ok · catalog=${PodcastDirectory.curated.size}"
+        }
+
+        test("Feeds: 12h non-retry policy & CollectionRule.Feed") {
+            val now = 1_700_000_000_000L
+            val sub = FeedSubscription(
+                id = FeedRepository.DEFAULT_RADIOGEEK_ID,
+                label = "🐧 رادیو جادی",
+                sourceType = FeedSourceType.PODCAST_RSS,
+                urls = listOf("https://anchor.fm/s/6048890/podcast/rss"),
+                lastAttemptMs = now,
+                lastError = "Offline",
+            )
+            check(!FeedSyncPolicy.shouldAutoSync(sub, 12, now + 3_600_000L)) { "retried too soon" }
+            check(FeedSyncPolicy.shouldAutoSync(sub, 12, now + 12 * 3_600_000L)) { "missed 12h due" }
+            val rssTrack = FeedParsersAndFetcher.parseRssOrAtom(
+                sub.id,
+                """<rss><channel><item><title>Ep</title><enclosure url="https://x.com/a.mp3" type="audio/mpeg"/></item></channel></rss>""",
+            ).episodes.first().toTrack(sub.label, sub.sourceType)
+            val resolved = CollectionRepository.resolveTracks(
+                allTracks = emptyList(),
+                collection = Collection("fc", sub.label, CollectionRule.Feed(sub.id)),
+                feedTracksByFeedId = mapOf(sub.id to listOf(rssTrack)),
+            )
+            check(resolved.size == 1 && resolved[0].id < 0L) { "feed resolve fail" }
+            "12h policy + negative trackId ok"
         }
 
         fixture = null

@@ -58,6 +58,10 @@ object AlbumArtCache {
     }
 
     private fun extract(context: Context, uri: Uri): Bitmap? = runCatching {
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme == "http" || scheme == "https") {
+            return@runCatching extractFromHttpImage(uri.toString())
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             context.contentResolver.loadThumbnail(uri, Size(SIZE_PX, SIZE_PX), null)
         } else {
@@ -65,17 +69,65 @@ object AlbumArtCache {
             try {
                 mmr.setDataSource(context, uri)
                 val raw = mmr.embeddedPicture ?: return@runCatching null
-                val original = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return@runCatching null
-                if (original.width == SIZE_PX && original.height == SIZE_PX) {
-                    original
-                } else {
-                    val scaled = Bitmap.createScaledBitmap(original, SIZE_PX, SIZE_PX, true)
-                    if (scaled !== original) original.recycle()
-                    scaled
-                }
+                decodeScaledBitmap(raw)
             } finally {
                 runCatching { mmr.release() }
             }
         }
     }.getOrNull()
+
+    private fun extractFromHttpImage(imageUrl: String): Bitmap? {
+        var conn: java.net.HttpURLConnection? = null
+        return try {
+            val url = java.net.URL(imageUrl)
+            conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 5_000
+                readTimeout = 7_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "MariaPlayer/1.0")
+            }
+            if (conn.responseCode !in 200..299) return null
+            val contentType = conn.contentType?.lowercase().orEmpty()
+            if (contentType.startsWith("audio/") || contentType.startsWith("text/html")) return null
+            val bytes = conn.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > 2_000_000) return null
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
+            decodeScaledBitmap(bytes)
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun decodeScaledBitmap(raw: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+        var sample = 1
+        while (bounds.outWidth / sample > SIZE_PX * 2 || bounds.outHeight / sample > SIZE_PX * 2) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val original = BitmapFactory.decodeByteArray(raw, 0, raw.size, opts) ?: return null
+        return if (original.width <= SIZE_PX && original.height <= SIZE_PX) {
+            original
+        } else {
+            val ratio = minOf(SIZE_PX.toFloat() / original.width, SIZE_PX.toFloat() / original.height)
+            val w = (original.width * ratio).toInt().coerceAtLeast(1)
+            val h = (original.height * ratio).toInt().coerceAtLeast(1)
+            val scaled = Bitmap.createScaledBitmap(original, w, h, true)
+            if (scaled !== original) original.recycle()
+            scaled
+        }
+    }
 }

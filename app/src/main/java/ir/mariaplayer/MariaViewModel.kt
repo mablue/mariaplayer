@@ -7,13 +7,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.session.MediaController
 import ir.mariaplayer.art.AlbumArtCache
 import ir.mariaplayer.autoplay.AlarmScheduler
-import ir.mariaplayer.autoplay.AudioDeviceHelper
 import ir.mariaplayer.autoplay.AutoPlayConfig
 import ir.mariaplayer.autoplay.AutoPlayGlobalSettings
 import ir.mariaplayer.autoplay.AutoPlayStore
@@ -21,8 +19,6 @@ import ir.mariaplayer.autoplay.ConnectedAudioDevice
 import ir.mariaplayer.autoplay.DeviceRule
 import ir.mariaplayer.autoplay.ScheduledAlarm
 import ir.mariaplayer.autoplay.SensorTriggerRule
-import ir.mariaplayer.autoplay.TriggerType
-import ir.mariaplayer.playback.PlaybackService
 import ir.mariaplayer.data.BookmarkStore
 import ir.mariaplayer.data.Collection
 import ir.mariaplayer.data.CollectionRepository
@@ -39,6 +35,10 @@ import ir.mariaplayer.data.ScrollPos
 import ir.mariaplayer.data.SortMode
 import ir.mariaplayer.data.Track
 import ir.mariaplayer.data.TrackBookmark
+import ir.mariaplayer.feeds.FeedConfig
+import ir.mariaplayer.feeds.FeedFetchResult
+import ir.mariaplayer.feeds.FeedRepository
+import ir.mariaplayer.feeds.FeedSourceType
 import ir.mariaplayer.i18n.AppLanguage
 import ir.mariaplayer.i18n.AppStrings
 import ir.mariaplayer.i18n.EnglishStrings
@@ -48,6 +48,7 @@ import ir.mariaplayer.lyrics.LyricsFetcher
 import ir.mariaplayer.lyrics.LyricsIndex
 import ir.mariaplayer.lyrics.LyricsProbeCache
 import ir.mariaplayer.playback.PlaybackRepository
+import ir.mariaplayer.playback.PlaybackService
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -65,13 +66,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-
-data class FolderInfo(
-    val name: String,
-    val trackCount: Int,
-    val totalDurationMs: Long,
-    val trackIds: Set<Long> = emptySet(),
-)
 
 data class PlaybackLite(
     val trackId: Long? = null,
@@ -117,7 +111,16 @@ data class MariaUiState(
     val activeScreen: String = SavedNavState.SCREEN_LIBRARY,
     val lyricsFromNowPlaying: Boolean = false,
     val ruleEvalContext: RuleEvalContext = RuleEvalContext.EMPTY,
-)
+    val feedConfig: FeedConfig = FeedConfig(),
+    val syncingFeedIds: Set<String> = emptySet(),
+    val allFeedTracks: List<Track> = emptyList(),
+    val globalSortMode: SortMode = SortMode.TITLE,
+    val globalSortAscending: Boolean = true,
+    val feedSortOverrides: Map<String, Pair<SortMode, Boolean>> = emptyMap(),
+) {
+    fun sortFor(collection: Collection?): Pair<SortMode, Boolean> =
+        LibraryPrefs.effectiveSortFor(collection, globalSortMode, globalSortAscending, feedSortOverrides)
+}
 
 private data class FilterParams(
     val selectedCollectionId: String,
@@ -127,6 +130,7 @@ private data class FilterParams(
     val folderFilter: String,
     val folderViewEnabled: Boolean,
     val openFolderName: String?,
+    val feedSortOverrides: Map<String, Pair<SortMode, Boolean>>,
 )
 
 private data class SettingsData(
@@ -142,6 +146,7 @@ private data class LibraryData(
     val collections: List<Collection>,
     val trashedIds: Set<Long>,
     val blacklistedIds: Set<Long>,
+    val feedConfig: FeedConfig,
 )
 
 private data class EvalSignals(
@@ -158,6 +163,9 @@ private data class ComputedLibrary(
     val favorites: Set<Long>,
     val sortMode: SortMode,
     val sortAscending: Boolean,
+    val globalSortMode: SortMode,
+    val globalSortAscending: Boolean,
+    val feedSortOverrides: Map<String, Pair<SortMode, Boolean>>,
     val query: String,
     val folderFilter: String,
     val folderViewEnabled: Boolean,
@@ -167,6 +175,7 @@ private data class ComputedLibrary(
     val visibleTracks: List<Track>?,
     val collectionCounts: Map<String, Int>,
     val evalContext: RuleEvalContext,
+    val allFeedTracks: List<Track>,
 )
 
 private data class AuxData(
@@ -175,15 +184,15 @@ private data class AuxData(
     val playback: PlaybackLite,
     val activeArt: Pair<Long, Bitmap?>?,
     val lyricsAlert: LyricsAlert?,
+    val syncingFeedIds: Set<String> = emptySet(),
 )
 
 class MariaViewModel(app: Application) : AndroidViewModel(app) {
 
-    val playbackRepository = PlaybackRepository(app.applicationContext)
+    private val ctx = app.applicationContext
+    val playbackRepository = PlaybackRepository(ctx)
 
-    private val hasPermissionFlow = MutableStateFlow(
-        LibraryScanner.hasAudioPermission(app.applicationContext)
-    )
+    private val hasPermissionFlow = MutableStateFlow(LibraryScanner.hasAudioPermission(ctx))
     private val rawTracksFlow = MutableStateFlow<List<Track>?>(null)
     private val selectedCollectionIdFlow = MutableStateFlow(CollectionRepository.ALL_ID)
     private val queryFlow = MutableStateFlow("")
@@ -199,8 +208,14 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     private val activeArtFlow = MutableStateFlow<Pair<Long, Bitmap?>?>(null)
     private val lyricsAlertFlow = MutableStateFlow<LyricsAlert?>(null)
 
+    private val feedCoordinator = FeedSyncCoordinator(
+        appContext = ctx,
+        scope = viewModelScope,
+        onSelectCollectionId = { selectedCollectionIdFlow.value = it },
+        collectionsProvider = { uiState.value.collections },
+    )
+
     private var initialQueueSeeded = false
-    private var appOpenAutoPlayHandled = false
     private val probedLyricsTrackIds = HashSet<Long>()
     private var lyricsProbeJob: Job? = null
     private var lyricsAlertTimerJob: Job? = null
@@ -209,38 +224,18 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var lastLibraryScanMs = 0L
     private var mediaStoreObserver: ContentObserver? = null
 
-    val autoPlayConfig: StateFlow<AutoPlayConfig> = AutoPlayStore.observeConfig(app.applicationContext)
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.Eagerly,
-            initialValue = AutoPlayConfig(),
-        )
-
-    private val localDetectedDevicesFlow = MutableStateFlow(
-        AudioDeviceHelper.getKnownAudioDevices(app.applicationContext)
-    )
-    val detectedAudioDevices: StateFlow<List<ConnectedAudioDevice>> = combine(
-        localDetectedDevicesFlow,
-        PlaybackService.connectedDevicesFlow,
-    ) { local, live ->
-        live ?: local
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = emptyList(),
-    )
-
     @OptIn(FlowPreview::class)
     private val debouncedQueryFlow = queryFlow.debounce { q -> if (q.isEmpty()) 0L else 80L }
 
     private val filterFlow = combine(
         selectedCollectionIdFlow,
-        LibraryPrefs.observeSort(app.applicationContext),
-        LibraryPrefs.observeSortAscending(app.applicationContext),
+        LibraryPrefs.observeSort(ctx),
+        LibraryPrefs.observeSortAscending(ctx),
         debouncedQueryFlow,
         folderFilterFlow,
-        LibraryPrefs.observeFolderView(app.applicationContext),
+        LibraryPrefs.observeFolderView(ctx),
         openFolderNameFlow,
+        LibraryPrefs.observeFeedSortOverrides(ctx),
     ) { arr ->
         @Suppress("UNCHECKED_CAST")
         FilterParams(
@@ -251,12 +246,13 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             folderFilter = arr[4] as String,
             folderViewEnabled = arr[5] as Boolean,
             openFolderName = arr[6] as String?,
+            feedSortOverrides = arr[7] as Map<String, Pair<SortMode, Boolean>>,
         )
     }
 
     private val settingsFlow = combine(
-        LibraryPrefs.observeLanguage(app.applicationContext),
-        LibraryPrefs.observeListDisplayPrefs(app.applicationContext),
+        LibraryPrefs.observeLanguage(ctx),
+        LibraryPrefs.observeListDisplayPrefs(ctx),
         navRestoredFlow,
         activeScreenFlow,
         lyricsFromNowPlayingFlow,
@@ -266,22 +262,21 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
 
     private val libraryDataFlow = combine(
         rawTracksFlow,
-        CollectionRepository.observe(app.applicationContext),
-        CollectionRepository.observeTrashIds(app.applicationContext),
-        CollectionRepository.observeBlacklistedIds(app.applicationContext),
-    ) { tracks, collections, trash, blacklist ->
-        LibraryData(tracks, collections, trash, blacklist)
+        CollectionRepository.observe(ctx),
+        CollectionRepository.observeTrashIds(ctx),
+        CollectionRepository.observeBlacklistedIds(ctx),
+        FeedRepository.observe(ctx),
+    ) { tracks, collections, trash, blacklist, feedCfg ->
+        LibraryData(tracks, collections, trash, blacklist, feedCfg)
     }
 
     private val evalSignalsFlow = combine(
-        PlaybackPrefs.observeHistory(app.applicationContext).distinctUntilChanged(),
-        PlaybackPrefs.observePositions(app.applicationContext)
+        PlaybackPrefs.observeHistory(ctx).distinctUntilChanged(),
+        PlaybackPrefs.observePositions(ctx)
             .map { m -> m.filterValues { it > 1_000L }.mapValues { 2_000L } }
             .distinctUntilChanged(),
-        BookmarkStore.observeAll(app.applicationContext)
-            .map { it.keys }
-            .distinctUntilChanged(),
-        LyricsCache.observeIndex(app.applicationContext).distinctUntilChanged(),
+        BookmarkStore.observeAll(ctx).map { it.keys }.distinctUntilChanged(),
+        LyricsCache.observeIndex(ctx).distinctUntilChanged(),
     ) { history, inProgress, bookmarkedIds, lyricsIndex ->
         EvalSignals(history, inProgress, bookmarkedIds, lyricsIndex)
     }
@@ -315,6 +310,9 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             manualPlaylistTrackIds = CollectionRepository.buildManualPlaylistTrackIds(collections),
         )
 
+        val feedTracksByFeedId = LibraryTrackResolver.buildFeedTracksByFeedId(lib.feedConfig)
+        val allFeedTracks = feedTracksByFeedId.values.flatten().distinctBy { it.id }
+
         val excludedIds = if (tracks != null) {
             CollectionRepository.computeExcludedIds(tracks, collections, trashed, blacklisted, evalCtx)
         } else emptySet()
@@ -325,46 +323,32 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             filter.folderFilter
         }
 
-        val inCollection = if (tracks == null) null else {
-            val ownExcluded = when {
-                selectedColl?.id == CollectionRepository.ALL_ID -> emptySet()
-                selectedColl?.excludeFromOthers == true -> {
-                    val ownIds = CollectionRepository.resolveTracks(
-                        tracks, selectedColl, trashed, blacklisted, emptySet(), evalCtx
-                    ).mapTo(HashSet()) { it.id }
-                    excludedIds - ownIds
-                }
-                else -> excludedIds
-            }
-
+        val inCollection = if (tracks == null) {
+            if (selectedColl?.rule is CollectionRule.Feed) {
+                CollectionRepository.resolveTracks(
+                    emptyList(), selectedColl, trashed, blacklisted, emptySet(), evalCtx, feedTracksByFeedId
+                )
+            } else null
+        } else {
             selectedColl?.let {
-                CollectionRepository.resolveTracks(tracks, it, trashed, blacklisted, ownExcluded, evalCtx)
-            } ?: tracks.filter {
-                it.id !in trashed && it.id !in blacklisted
-            }
+                LibraryTrackResolver.resolveForCollection(
+                    tracks, it, trashed, blacklisted, excludedIds, evalCtx, feedTracksByFeedId
+                )
+            } ?: tracks.filter { it.id !in trashed && it.id !in blacklisted }
         }
 
         val q = filter.query.trim().lowercase()
+        val folderItems = inCollection?.let { LibraryTrackResolver.groupFolders(it, q) } ?: emptyList()
 
-        val folderItems = if (inCollection == null) emptyList() else {
-            inCollection.asSequence()
-                .filter { t ->
-                    t.folder.isNotEmpty() && (q.isEmpty() || matchesSearch(t, q))
-                }
-                .groupBy { it.folder }
-                .map { (name, list) ->
-                    FolderInfo(
-                        name = name,
-                        trackCount = list.size,
-                        totalDurationMs = list.sumOf { it.durationMs.coerceAtLeast(0L) },
-                        trackIds = list.mapTo(HashSet(list.size)) { it.id },
-                    )
-                }
-                .sortedWith { a, b -> a.name.compareTo(b.name, ignoreCase = true) }
-        }
+        val (effectiveSortMode, effectiveSortAsc) = LibraryPrefs.effectiveSortFor(
+            collection = selectedColl,
+            globalMode = filter.sortMode,
+            globalAscending = filter.sortAscending,
+            feedOverrides = filter.feedSortOverrides,
+        )
 
         val visible = inCollection?.let { pool ->
-            val cmp = comparatorFor(filter.sortMode, filter.sortAscending)
+            val cmp = comparatorFor(effectiveSortMode, effectiveSortAsc)
             pool.asSequence()
                 .filter { t ->
                     (activeFolderFilter.isEmpty() || t.folder == activeFolderFilter) &&
@@ -376,18 +360,8 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
 
         val counts = if (tracks == null) emptyMap() else {
             collections.associate { c ->
-                val ownExcl = when {
-                    c.id == CollectionRepository.ALL_ID -> emptySet()
-                    c.excludeFromOthers -> {
-                        val ownIds = CollectionRepository.resolveTracks(
-                            tracks, c, trashed, blacklisted, emptySet(), evalCtx
-                        ).mapTo(HashSet()) { it.id }
-                        excludedIds - ownIds
-                    }
-                    else -> excludedIds
-                }
-                c.id to CollectionRepository.resolveTracks(
-                    tracks, c, trashed, blacklisted, ownExcl, evalCtx
+                c.id to LibraryTrackResolver.resolveForCollection(
+                    tracks, c, trashed, blacklisted, excludedIds, evalCtx, feedTracksByFeedId
                 ).size
             }
         }
@@ -405,8 +379,11 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             lib = lib,
             selectedCollectionId = selectedColl?.id ?: CollectionRepository.ALL_ID,
             favorites = favorites,
-            sortMode = filter.sortMode,
-            sortAscending = filter.sortAscending,
+            sortMode = effectiveSortMode,
+            sortAscending = effectiveSortAsc,
+            globalSortMode = filter.sortMode,
+            globalSortAscending = filter.sortAscending,
+            feedSortOverrides = filter.feedSortOverrides,
             query = filter.query,
             folderFilter = filter.folderFilter,
             folderViewEnabled = filter.folderViewEnabled,
@@ -416,6 +393,7 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             visibleTracks = visible,
             collectionCounts = counts,
             evalContext = evalCtx,
+            allFeedTracks = allFeedTracks,
         )
     }.flowOn(Dispatchers.Default)
 
@@ -424,13 +402,22 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         .distinctUntilChanged()
 
     private val auxFlow = combine(
-        PlaybackPrefs.observePositions(app.applicationContext),
-        BookmarkStore.observeAll(app.applicationContext),
+        PlaybackPrefs.observePositions(ctx),
+        BookmarkStore.observeAll(ctx),
         playbackLiteFlow,
         activeArtFlow,
         lyricsAlertFlow,
-    ) { positions, bookmarks, playback, activeArt, lyricsAlert ->
-        AuxData(positions, bookmarks, playback, activeArt, lyricsAlert)
+        feedCoordinator.syncingFeedIds,
+    ) { arr ->
+        @Suppress("UNCHECKED_CAST")
+        AuxData(
+            positions = arr[0] as Map<Long, Long>,
+            bookmarks = arr[1] as Map<Long, List<TrackBookmark>>,
+            playback = arr[2] as PlaybackLite,
+            activeArt = arr[3] as Pair<Long, Bitmap?>?,
+            lyricsAlert = arr[4] as LyricsAlert?,
+            syncingFeedIds = arr[5] as Set<String>,
+        )
     }
 
     val uiState: StateFlow<MariaUiState> = combine(
@@ -440,7 +427,9 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     ) { comp, aux, settings ->
         val tracks = comp.lib.tracks
         val activeId = aux.playback.trackId
-        val activeTrack = activeId?.let { id -> tracks?.firstOrNull { it.id == id } }
+        val activeTrack = activeId?.let { id ->
+            tracks?.firstOrNull { it.id == id } ?: comp.allFeedTracks.firstOrNull { it.id == id }
+        }
         val resolvedLang = AppLanguage.resolve(settings.language)
 
         MariaUiState(
@@ -476,26 +465,50 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             activeScreen = settings.activeScreen,
             lyricsFromNowPlaying = settings.lyricsFromNowPlaying,
             ruleEvalContext = comp.evalContext,
+            feedConfig = comp.lib.feedConfig,
+            syncingFeedIds = aux.syncingFeedIds,
+            allFeedTracks = comp.allFeedTracks,
+            globalSortMode = comp.globalSortMode,
+            globalSortAscending = comp.globalSortAscending,
+            feedSortOverrides = comp.feedSortOverrides,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = MariaUiState(
-            hasAudioPermission = LibraryScanner.hasAudioPermission(app.applicationContext),
-            scanning = LibraryScanner.hasAudioPermission(app.applicationContext),
+            hasAudioPermission = LibraryScanner.hasAudioPermission(ctx),
+            scanning = LibraryScanner.hasAudioPermission(ctx),
             strings = stringsFor(AppLanguage.AUTO),
             isRtl = AppLanguage.resolve(AppLanguage.AUTO).isRtl,
         ),
     )
 
+    private val autoPlayCoordinator = AutoPlayCoordinator(
+        appContext = ctx,
+        scope = viewModelScope,
+        playbackRepository = playbackRepository,
+        uiStateProvider = { uiState.value },
+        selectCollection = ::selectCollection,
+    )
+
+    val autoPlayConfig: StateFlow<AutoPlayConfig> get() = autoPlayCoordinator.autoPlayConfig
+    val detectedAudioDevices: StateFlow<List<ConnectedAudioDevice>> get() = autoPlayCoordinator.detectedAudioDevices
+
     init {
-        val ctx = app.applicationContext
         viewModelScope.launch {
             try {
                 CollectionRepository.initializeIfNeeded(ctx)
                 CollectionRepository.ensureTrash(ctx)
                 CollectionRepository.ensureSystemDefaults(ctx)
                 CollectionRepository.migrateDefaultLabelsToEmoji(ctx)
+                FeedRepository.ensureDefaultFeeds(ctx)
+                val feedCfg = FeedRepository.snapshot(ctx)
+                CollectionRepository.ensureFeedCollections(
+                    ctx,
+                    feedCfg.feeds.map { f ->
+                        Triple(FeedRepository.feedCollectionIdFor(f.id), f.id, f.label)
+                    },
+                )
                 val nav = LibraryPrefs.readNavState(ctx)
                 synchronized(scrollPositionsLock) {
                     scrollPositionsCache.clear()
@@ -512,6 +525,10 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 navRestoredSignal.complete(Unit)
             }
+        }
+        viewModelScope.launch {
+            delay(900L)
+            feedCoordinator.syncDueFeedsQuietly()
         }
         if (hasPermissionFlow.value) {
             scanLibrary(nudgeDownloads = true)
@@ -535,25 +552,36 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             )
         } catch (_: Exception) {
         }
-        // Load cover art & trigger quiet background lyrics check on track change
         viewModelScope.launch {
             combine(
                 playbackLiteFlow.map { it.trackId }.distinctUntilChanged(),
                 rawTracksFlow,
-            ) { tid, tracks -> tid to tracks }
-                .collect { (tid, tracks) ->
+                FeedRepository.observe(ctx),
+            ) { tid, tracks, feedCfg -> Triple(tid, tracks, feedCfg) }
+                .collect { (tid, tracks, feedCfg) ->
                     if (tid == null) {
                         activeArtFlow.value = null
                         lyricsAlertFlow.value = null
                         lyricsProbeJob?.cancel()
                         return@collect
                     }
-                    val track = tracks?.firstOrNull { it.id == tid } ?: return@collect
+                    val localTrack = tracks?.firstOrNull { it.id == tid }
+                    val track = localTrack ?: feedCfg.cachedEpisodes.entries.firstNotNullOfOrNull { (fid, eps) ->
+                        val ep = eps.firstOrNull { it.id == tid } ?: return@firstNotNullOfOrNull null
+                        val sub = feedCfg.feeds.firstOrNull { it.id == fid }
+                        ep.toTrack(sub?.label.orEmpty(), sub?.sourceType ?: FeedSourceType.PODCAST_RSS)
+                    } ?: return@collect
+
+                    val isRemote = track.contentUri.startsWith("http://", true) ||
+                        track.contentUri.startsWith("https://", true)
                     if (activeArtFlow.value?.first != tid) {
-                        val bmp = AlbumArtCache.get(ctx, tid, track.contentUri)
+                        val artUri = if (isRemote) track.artworkUrl else track.contentUri
+                        val bmp = if (!artUri.isNullOrBlank()) AlbumArtCache.get(ctx, tid, artUri) else null
                         activeArtFlow.value = tid to bmp
                     }
-                    maybeProbeLyricsQuietly(track)
+                    if (!isRemote) {
+                        maybeProbeLyricsQuietly(track)
+                    }
                 }
         }
     }
@@ -566,7 +594,6 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         lyricsAlertTimerJob?.cancel()
         lyricsAlertFlow.value = null
 
-        val ctx = getApplication<Application>().applicationContext
         lyricsProbeJob = viewModelScope.launch {
             delay(1_100L)
             if (playbackRepository.state.value.trackId != tid) return@launch
@@ -621,7 +648,6 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshLibraryOnResume() {
-        val ctx = getApplication<Application>().applicationContext
         val hasPermNow = LibraryScanner.hasAudioPermission(ctx)
         val prevPerm = hasPermissionFlow.value
         hasPermissionFlow.value = hasPermNow
@@ -633,7 +659,6 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun scanLibrary(nudgeDownloads: Boolean = false) {
-        val ctx = getApplication<Application>().applicationContext
         if (!LibraryScanner.hasAudioPermission(ctx)) return
         libraryScanJob?.cancel()
         libraryScanJob = viewModelScope.launch {
@@ -668,8 +693,9 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         if (!initialQueueSeeded) {
             viewModelScope.launch {
                 navRestoredSignal.await()
-                val allList = rawTracksFlow.value ?: return@launch
-                if (allList.isEmpty() || initialQueueSeeded || controller.mediaItemCount > 0) return@launch
+                val allList = rawTracksFlow.value ?: emptyList()
+                val hasFeedTracks = uiState.value.allFeedTracks.isNotEmpty()
+                if ((allList.isEmpty() && !hasFeedTracks) || initialQueueSeeded || controller.mediaItemCount > 0) return@launch
                 initialQueueSeeded = true
                 seedQueueForRestoredState(allList)
             }
@@ -678,8 +704,9 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun seedInitialQueueWhenTracksReady(controller: MediaController?) {
         val c = controller ?: return
-        val allList = rawTracksFlow.value ?: return
-        if (initialQueueSeeded || allList.isEmpty() || c.mediaItemCount > 0) return
+        val allList = rawTracksFlow.value ?: emptyList()
+        val hasFeedTracks = uiState.value.allFeedTracks.isNotEmpty()
+        if (initialQueueSeeded || (allList.isEmpty() && !hasFeedTracks) || c.mediaItemCount > 0) return
         initialQueueSeeded = true
         viewModelScope.launch {
             navRestoredSignal.await()
@@ -689,7 +716,6 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun seedQueueForRestoredState(allList: List<Track>) {
-        val ctx = getApplication<Application>()
         val saved = playbackRepository.readLastSession()
         val tid = saved.trackId ?: return
         val modes = playbackRepository.readSavedModes()
@@ -715,31 +741,32 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         )
         val selId = selectedCollectionIdFlow.value
         val selectedColl = collections.firstOrNull { it.id == selId }
+        val feedCfg = FeedRepository.snapshot(ctx)
+        val feedTracksByFeedId = LibraryTrackResolver.buildFeedTracksByFeedId(feedCfg)
         val excludedIds = CollectionRepository.computeExcludedIds(allList, collections, trashed, blacklisted, evalCtx)
         val inCollection = selectedColl?.let { coll ->
-            val ownExcl = when {
-                coll.id == CollectionRepository.ALL_ID -> emptySet()
-                coll.excludeFromOthers -> {
-                    val ownIds = CollectionRepository.resolveTracks(
-                        allList, coll, trashed, blacklisted, emptySet(), evalCtx
-                    ).mapTo(HashSet()) { it.id }
-                    excludedIds - ownIds
-                }
-                else -> excludedIds
-            }
-            CollectionRepository.resolveTracks(allList, coll, trashed, blacklisted, ownExcl, evalCtx)
+            LibraryTrackResolver.resolveForCollection(
+                allList, coll, trashed, blacklisted, excludedIds, evalCtx, feedTracksByFeedId
+            )
         }
         val folderView = LibraryPrefs.observeFolderView(ctx).first()
         val openFolder = openFolderNameFlow.value.orEmpty()
-        val sortMode = LibraryPrefs.readSort(ctx)
-        val sortAsc = LibraryPrefs.observeSortAscending(ctx).first()
+        val globalSortMode = LibraryPrefs.readSort(ctx)
+        val globalSortAsc = LibraryPrefs.observeSortAscending(ctx).first()
+        val feedOverrides = LibraryPrefs.readFeedSortOverrides(ctx)
+        val (sortMode, sortAsc) = LibraryPrefs.effectiveSortFor(
+            collection = selectedColl,
+            globalMode = globalSortMode,
+            globalAscending = globalSortAsc,
+            feedOverrides = feedOverrides,
+        )
         val scopedList = inCollection?.let { pool ->
             val filtered = if (folderView && openFolder.isNotEmpty()) {
                 pool.filter { it.folder == openFolder }
             } else pool
             filtered.sortedWith(comparatorFor(sortMode, sortAsc))
         }
-        val nonTrashed = allList
+        val nonTrashed = (allList + feedTracksByFeedId.values.flatten())
             .filter { it.id !in trashed && it.id !in blacklisted }
             .sortedWith(comparatorFor(sortMode, sortAsc))
         val targetList = scopedList?.takeIf { vis -> vis.any { it.id == tid } }
@@ -777,7 +804,6 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (trackIds.isNotEmpty()) {
             viewModelScope.launch {
-                val ctx = getApplication<Application>()
                 CollectionRepository.permanentDeleteMultiple(ctx, trackIds)
                 PlaybackPrefs.clearPositions(ctx, trackIds)
                 PlaybackPrefs.clearSessionIfMatches(ctx, trackIds)
@@ -788,7 +814,14 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     fun selectCollection(id: String) {
         selectedCollectionIdFlow.value = id
         openFolderNameFlow.value = null
-        viewModelScope.launch { LibraryPrefs.saveSelectedCollection(getApplication(), id) }
+        viewModelScope.launch {
+            LibraryPrefs.saveSelectedCollection(ctx, id)
+            val coll = uiState.value.collections.firstOrNull { it.id == id }
+            val feedRule = coll?.rule as? CollectionRule.Feed
+            if (feedRule != null) {
+                feedCoordinator.maybeAutoSyncSingleFeed(feedRule.feedId, uiState.value.feedConfig)
+            }
+        }
     }
 
     fun setQuery(q: String) { queryFlow.value = q }
@@ -796,12 +829,12 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setFolderView(enabled: Boolean) {
         if (!enabled) openFolderNameFlow.value = null
-        viewModelScope.launch { LibraryPrefs.saveFolderView(getApplication(), enabled) }
+        viewModelScope.launch { LibraryPrefs.saveFolderView(ctx, enabled) }
     }
 
     fun openFolder(folderName: String?) {
         openFolderNameFlow.value = folderName
-        viewModelScope.launch { LibraryPrefs.saveOpenFolder(getApplication(), folderName) }
+        viewModelScope.launch { LibraryPrefs.saveOpenFolder(ctx, folderName) }
     }
 
     fun setActiveScreen(screen: String, lyricsFromNowPlaying: Boolean = lyricsFromNowPlayingFlow.value) {
@@ -812,7 +845,7 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             screen == SavedNavState.SCREEN_LYRICS
         ) {
             viewModelScope.launch {
-                LibraryPrefs.saveActiveScreen(getApplication(), screen, lyricsFromNowPlaying)
+                LibraryPrefs.saveActiveScreen(ctx, screen, lyricsFromNowPlaying)
             }
         }
     }
@@ -834,46 +867,50 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (flushImmediately) {
             scrollSaveJob?.cancel()
-            viewModelScope.launch(NonCancellable) {
-                LibraryPrefs.saveScrollPositions(getApplication(), snapshot)
-            }
+            viewModelScope.launch(NonCancellable) { LibraryPrefs.saveScrollPositions(ctx, snapshot) }
         } else {
             scrollSaveJob?.cancel()
             scrollSaveJob = viewModelScope.launch {
                 delay(220L)
-                LibraryPrefs.saveScrollPositions(getApplication(), snapshot)
+                LibraryPrefs.saveScrollPositions(ctx, snapshot)
             }
         }
     }
 
     fun setSortMode(mode: SortMode) {
         viewModelScope.launch {
-            val ctx = getApplication<Application>()
-            val curMode = uiState.value.sortMode
-            if (curMode == mode) {
-                LibraryPrefs.saveSortAscending(ctx, !uiState.value.sortAscending)
+            val snap = uiState.value
+            val selectedColl = snap.collections.firstOrNull { it.id == snap.selectedCollectionId }
+            val curMode = snap.sortMode
+            val nextAsc = if (curMode == mode) !snap.sortAscending else (mode != SortMode.RECENT)
+            if (selectedColl?.isFeed == true) {
+                LibraryPrefs.saveFeedSortOverride(ctx, selectedColl.id, mode, nextAsc)
             } else {
-                LibraryPrefs.saveSort(ctx, mode)
-                val defaultAsc = mode != SortMode.RECENT
-                LibraryPrefs.saveSortAscending(ctx, defaultAsc)
+                if (curMode != mode) LibraryPrefs.saveSort(ctx, mode)
+                LibraryPrefs.saveSortAscending(ctx, nextAsc)
             }
         }
     }
 
     fun toggleSortDirection() {
         viewModelScope.launch {
-            LibraryPrefs.saveSortAscending(getApplication(), !uiState.value.sortAscending)
+            val snap = uiState.value
+            val selectedColl = snap.collections.firstOrNull { it.id == snap.selectedCollectionId }
+            val nextAsc = !snap.sortAscending
+            if (selectedColl?.isFeed == true) {
+                LibraryPrefs.saveFeedSortOverride(ctx, selectedColl.id, snap.sortMode, nextAsc)
+            } else {
+                LibraryPrefs.saveSortAscending(ctx, nextAsc)
+            }
         }
     }
 
     fun setListDisplayPrefs(prefs: ListDisplayPrefs) {
-        viewModelScope.launch {
-            LibraryPrefs.saveListDisplayPrefs(getApplication(), prefs)
-        }
+        viewModelScope.launch { LibraryPrefs.saveListDisplayPrefs(ctx, prefs) }
     }
 
     fun setLanguage(lang: AppLanguage) {
-        viewModelScope.launch { LibraryPrefs.saveLanguage(getApplication(), lang) }
+        viewModelScope.launch { LibraryPrefs.saveLanguage(ctx, lang) }
     }
 
     fun onTrackClick(track: Track) {
@@ -887,7 +924,7 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleFavorite(trackId: Long) {
-        viewModelScope.launch { CollectionRepository.toggleFavorite(getApplication(), trackId) }
+        viewModelScope.launch { CollectionRepository.toggleFavorite(ctx, trackId) }
     }
 
     private fun activePlaylistQueueForRemoval(): List<Track>? {
@@ -904,7 +941,7 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             trackIds = setOf(trackId),
             preferredQueue = activePlaylistQueueForRemoval(),
         )
-        viewModelScope.launch { CollectionRepository.trash(getApplication(), trackId) }
+        viewModelScope.launch { CollectionRepository.trash(ctx, trackId) }
         return hasRemaining
     }
 
@@ -915,229 +952,103 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
             preferredQueue = activePlaylistQueueForRemoval(),
         )
         viewModelScope.launch {
-            for (id in trackIds) CollectionRepository.trash(getApplication(), id)
+            for (id in trackIds) CollectionRepository.trash(ctx, id)
         }
     }
 
     fun restoreTrack(trackId: Long) {
-        viewModelScope.launch { CollectionRepository.restore(getApplication(), trackId) }
+        viewModelScope.launch { CollectionRepository.restore(ctx, trackId) }
     }
 
     fun restoreAllTrash() {
-        viewModelScope.launch { CollectionRepository.restoreAll(getApplication()) }
+        viewModelScope.launch { CollectionRepository.restoreAll(ctx) }
     }
 
     fun emptyTrash() {
-        viewModelScope.launch { CollectionRepository.emptyTrash(getApplication()) }
+        viewModelScope.launch { CollectionRepository.emptyTrash(ctx) }
     }
 
     fun createCollection(label: String, rule: CollectionRule, exclude: Boolean) {
         viewModelScope.launch {
-            val id = CollectionRepository.create(getApplication(), label, rule, exclude)
+            val id = CollectionRepository.create(ctx, label, rule, exclude)
             selectedCollectionIdFlow.value = id
         }
     }
 
     fun updateCollection(id: String, label: String, rule: CollectionRule, exclude: Boolean) {
-        viewModelScope.launch {
-            CollectionRepository.update(getApplication(), id, label, rule, exclude)
-        }
+        viewModelScope.launch { CollectionRepository.update(ctx, id, label, rule, exclude) }
     }
 
     fun reorderCollections(orderedIds: List<String>) {
-        viewModelScope.launch {
-            CollectionRepository.reorderCollections(getApplication(), orderedIds)
-        }
+        viewModelScope.launch { CollectionRepository.reorderCollections(ctx, orderedIds) }
     }
 
     fun removeTracksFromCollection(collectionId: String, trackIds: Set<Long>) {
-        viewModelScope.launch {
-            CollectionRepository.removeTracks(getApplication(), collectionId, trackIds)
-        }
+        viewModelScope.launch { CollectionRepository.removeTracks(ctx, collectionId, trackIds) }
     }
 
     fun clearCollectionOverrides(collectionId: String) {
-        viewModelScope.launch {
-            CollectionRepository.clearOverrides(getApplication(), collectionId)
-        }
+        viewModelScope.launch { CollectionRepository.clearOverrides(ctx, collectionId) }
     }
 
     fun deleteCollection(id: String) {
         viewModelScope.launch {
-            CollectionRepository.delete(getApplication(), id)
+            val existing = uiState.value.collections.firstOrNull { it.id == id }
+            val feedRule = existing?.rule as? CollectionRule.Feed
+            CollectionRepository.delete(ctx, id)
+            if (feedRule != null) FeedRepository.deleteSubscription(ctx, feedRule.feedId)
             if (selectedCollectionIdFlow.value == id) {
                 selectedCollectionIdFlow.value = CollectionRepository.ALL_ID
             }
         }
     }
 
+    fun refreshFeed(feedId: String) = feedCoordinator.refreshFeed(feedId)
+    fun refreshAllFeeds() = feedCoordinator.refreshAllFeeds()
+    fun setGlobalFeedSyncInterval(hours: Int) = feedCoordinator.setGlobalFeedSyncInterval(hours)
+    fun saveFeedPlaylist(
+        existingCollectionId: String? = null,
+        existingFeedId: String? = null,
+        label: String,
+        sourceType: FeedSourceType,
+        urls: List<String>,
+        autoSyncHours: Int = 0,
+        preloadedResult: FeedFetchResult? = null,
+        artworkUrl: String? = null,
+        description: String? = null,
+    ) = feedCoordinator.saveFeedPlaylist(
+        existingCollectionId, existingFeedId, label, sourceType, urls, autoSyncHours, preloadedResult, artworkUrl, description
+    )
+
     fun addBookmark(trackId: Long, positionMs: Long, label: String) {
-        viewModelScope.launch {
-            BookmarkStore.addBookmark(getApplication(), trackId, positionMs, label)
-        }
+        viewModelScope.launch { BookmarkStore.addBookmark(ctx, trackId, positionMs, label) }
     }
 
     fun removeBookmark(trackId: Long, bookmarkId: Long) {
-        viewModelScope.launch {
-            BookmarkStore.removeBookmark(getApplication(), trackId, bookmarkId)
-        }
+        viewModelScope.launch { BookmarkStore.removeBookmark(ctx, trackId, bookmarkId) }
     }
 
-    fun refreshDetectedDevices() {
-        val ctx = getApplication<Application>()
-        val known = AudioDeviceHelper.getKnownAudioDevices(ctx)
-        localDetectedDevicesFlow.value = known
-        PlaybackService.refreshDevices(ctx)
-    }
-
-    fun setAutoPlayMasterEnabled(enabled: Boolean) {
-        val ctx = getApplication<Application>()
-        viewModelScope.launch {
-            AutoPlayStore.updateGlobalSettings(ctx) { it.copy(masterEnabled = enabled) }
-            AlarmScheduler.syncAll(ctx, AutoPlayStore.snapshot(ctx))
-        }
-    }
-
-    fun saveDeviceRule(rule: DeviceRule) {
-        viewModelScope.launch {
-            AutoPlayStore.saveDeviceRule(getApplication(), rule)
-        }
-    }
-
-    fun deleteDeviceRule(ruleId: String) {
-        viewModelScope.launch {
-            AutoPlayStore.deleteDeviceRule(getApplication(), ruleId)
-        }
-    }
-
-    fun toggleDeviceRule(rule: DeviceRule, enabled: Boolean) {
-        viewModelScope.launch {
-            AutoPlayStore.saveDeviceRule(getApplication(), rule.copy(enabled = enabled))
-        }
-    }
-
-    fun saveAlarm(alarm: ScheduledAlarm) {
-        val ctx = getApplication<Application>()
-        viewModelScope.launch {
-            AutoPlayStore.saveAlarm(ctx, alarm)
-            AlarmScheduler.syncAll(ctx, AutoPlayStore.snapshot(ctx))
-        }
-    }
-
-    fun deleteAlarm(alarmId: String) {
-        val ctx = getApplication<Application>()
-        viewModelScope.launch {
-            AlarmScheduler.cancelAlarm(ctx, alarmId)
-            AutoPlayStore.deleteAlarm(ctx, alarmId)
-        }
-    }
-
-    fun toggleAlarm(alarmId: String, enabled: Boolean) {
-        val ctx = getApplication<Application>()
-        viewModelScope.launch {
-            AutoPlayStore.toggleAlarm(ctx, alarmId, enabled)
-            AlarmScheduler.syncAll(ctx, AutoPlayStore.snapshot(ctx))
-        }
-    }
-
-    fun testAlarmNow(alarm: ScheduledAlarm) {
-        val ctx = getApplication<Application>()
-        viewModelScope.launch {
-            AutoPlayStore.saveAlarm(ctx, alarm)
-            val intent = PlaybackService.buildAlarmTriggerIntent(ctx, alarm.id, isSnooze = false)
-            try {
-                ContextCompat.startForegroundService(ctx, intent)
-            } catch (_: Exception) {
-                ctx.startService(intent)
-            }
-        }
-    }
-
-    fun saveSensorRule(rule: SensorTriggerRule) {
-        viewModelScope.launch {
-            AutoPlayStore.saveSensorRule(getApplication(), rule)
-        }
-    }
-
-    fun updateAutoPlayGlobal(transform: (AutoPlayGlobalSettings) -> AutoPlayGlobalSettings) {
-        val ctx = getApplication<Application>()
-        viewModelScope.launch {
-            AutoPlayStore.updateGlobalSettings(ctx, transform)
-            val snap = AutoPlayStore.snapshot(ctx)
-            AlarmScheduler.syncAll(ctx, snap)
-            PlaybackService.syncMonitorService(ctx, snap.global.keepBackgroundMonitor)
-        }
-    }
-
-    fun clearAutoPlayLogs() {
-        viewModelScope.launch {
-            AutoPlayStore.clearLog(getApplication())
-        }
-    }
-
-    fun playCollectionInCarMode(collection: Collection) {
-        selectCollection(collection.id)
-        val snap = uiState.value
-        val allTracks = snap.tracks ?: return
-        val resolved = CollectionRepository.resolveTracks(
-            allTracks = allTracks,
-            collection = collection,
-            trashedIds = snap.trashedIds,
-            blacklistedIds = snap.blacklistedIds,
-            evalContext = snap.ruleEvalContext,
-        )
-        val sorted = resolved.sortedWith(comparatorFor(snap.sortMode, snap.sortAscending))
-        if (sorted.isNotEmpty()) {
-            playbackRepository.playQueueImmediately(sorted, 0)
-        }
-    }
-
-    fun maybeTriggerAppOpenAutoPlay(controller: MediaController?) {
-        if (appOpenAutoPlayHandled || controller == null) return
-        val tracks = uiState.value.tracks ?: return
-        if (tracks.isEmpty()) return
-        appOpenAutoPlayHandled = true
-
-        val cfg = autoPlayConfig.value
-        if (!cfg.global.masterEnabled) return
-        val appOpenRule = cfg.sensorRules.firstOrNull {
-            it.type == TriggerType.APP_OPEN && it.enabled
-        } ?: return
-
-        if (playbackRepository.state.value.isPlaying) return
-
-        viewModelScope.launch {
-            val ctx = getApplication<Application>()
-            val colId = appOpenRule.collectionId
-            if (colId.isNullOrBlank()) {
-                delay(250L)
-                if (!playbackRepository.state.value.isPlaying) {
-                    playbackRepository.togglePlayPause()
-                    AutoPlayStore.appendLog(ctx, "APP_OPEN", "MariaPlayer", "Resumed queue")
-                }
-            } else {
-                val snap = uiState.value
-                val coll = snap.collections.firstOrNull { it.id == colId } ?: return@launch
-                val resolved = CollectionRepository.resolveTracks(
-                    allTracks = tracks,
-                    collection = coll,
-                    trashedIds = snap.trashedIds,
-                    blacklistedIds = snap.blacklistedIds,
-                    evalContext = snap.ruleEvalContext,
-                )
-                if (resolved.isNotEmpty()) {
-                    val queue = if (appOpenRule.shuffle) resolved.shuffled() else resolved
-                    playbackRepository.playQueueImmediately(queue, 0)
-                    AutoPlayStore.appendLog(ctx, "APP_OPEN", coll.label, "Started playlist")
-                }
-            }
-        }
-    }
+    fun refreshDetectedDevices() = autoPlayCoordinator.refreshDetectedDevices()
+    fun setAutoPlayMasterEnabled(enabled: Boolean) = autoPlayCoordinator.setAutoPlayMasterEnabled(enabled)
+    fun saveDeviceRule(rule: DeviceRule) = autoPlayCoordinator.saveDeviceRule(rule)
+    fun deleteDeviceRule(ruleId: String) = autoPlayCoordinator.deleteDeviceRule(ruleId)
+    fun toggleDeviceRule(rule: DeviceRule, enabled: Boolean) = autoPlayCoordinator.toggleDeviceRule(rule, enabled)
+    fun saveAlarm(alarm: ScheduledAlarm) = autoPlayCoordinator.saveAlarm(alarm)
+    fun deleteAlarm(alarmId: String) = autoPlayCoordinator.deleteAlarm(alarmId)
+    fun toggleAlarm(alarmId: String, enabled: Boolean) = autoPlayCoordinator.toggleAlarm(alarmId, enabled)
+    fun testAlarmNow(alarm: ScheduledAlarm) = autoPlayCoordinator.testAlarmNow(alarm)
+    fun saveSensorRule(rule: SensorTriggerRule) = autoPlayCoordinator.saveSensorRule(rule)
+    fun updateAutoPlayGlobal(transform: (AutoPlayGlobalSettings) -> AutoPlayGlobalSettings) =
+        autoPlayCoordinator.updateAutoPlayGlobal(transform)
+    fun clearAutoPlayLogs() = autoPlayCoordinator.clearAutoPlayLogs()
+    fun playCollectionInCarMode(collection: Collection) = autoPlayCoordinator.playCollectionInCarMode(collection)
+    fun maybeTriggerAppOpenAutoPlay(controller: MediaController?) =
+        autoPlayCoordinator.maybeTriggerAppOpenAutoPlay(controller)
 
     override fun onCleared() {
         mediaStoreObserver?.let { obs ->
             try {
-                getApplication<Application>().contentResolver.unregisterContentObserver(obs)
+                ctx.contentResolver.unregisterContentObserver(obs)
             } catch (_: Exception) {
             }
         }
@@ -1145,50 +1056,4 @@ class MariaViewModel(app: Application) : AndroidViewModel(app) {
         playbackRepository.dispose()
         super.onCleared()
     }
-}
-
-private fun matchesSearch(t: Track, q: String): Boolean =
-    t.title.lowercase().contains(q) ||
-        t.artist?.lowercase()?.contains(q) == true ||
-        t.album?.lowercase()?.contains(q) == true ||
-        t.filename.lowercase().contains(q) ||
-        t.folder.lowercase().contains(q)
-
-fun comparatorFor(mode: SortMode, ascending: Boolean): Comparator<Track> {
-    val base = Comparator<Track> { a, b ->
-        when (mode) {
-            SortMode.TITLE -> a.title.compareTo(b.title, ignoreCase = true)
-            SortMode.ARTIST -> {
-                val c = (a.artist ?: "\uFFFF").compareTo(b.artist ?: "\uFFFF", ignoreCase = true)
-                if (c != 0) c else a.title.compareTo(b.title, ignoreCase = true)
-            }
-            SortMode.ALBUM -> {
-                val c = (a.album ?: "\uFFFF").compareTo(b.album ?: "\uFFFF", ignoreCase = true)
-                if (c != 0) c else a.title.compareTo(b.title, ignoreCase = true)
-            }
-            SortMode.FILENAME -> {
-                val fa = a.filename.ifBlank { a.title }
-                val fb = b.filename.ifBlank { b.title }
-                val c = fa.compareTo(fb, ignoreCase = true)
-                if (c != 0) c else a.title.compareTo(b.title, ignoreCase = true)
-            }
-            SortMode.FOLDER -> {
-                val c = a.folder.compareTo(b.folder, ignoreCase = true)
-                if (c != 0) c else a.title.compareTo(b.title, ignoreCase = true)
-            }
-            SortMode.RECENT -> {
-                val c = a.dateAddedSec.compareTo(b.dateAddedSec)
-                if (c != 0) c else a.id.compareTo(b.id)
-            }
-            SortMode.DURATION -> {
-                val c = a.durationMs.compareTo(b.durationMs)
-                if (c != 0) c else a.title.compareTo(b.title, ignoreCase = true)
-            }
-            SortMode.SIZE -> {
-                val c = a.sizeBytes.compareTo(b.sizeBytes)
-                if (c != 0) c else a.title.compareTo(b.title, ignoreCase = true)
-            }
-        }
-    }
-    return if (ascending) base else base.reversed()
 }

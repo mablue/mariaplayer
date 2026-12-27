@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -103,16 +104,23 @@ fun TrackSwipeRow(
     val appLayoutDir = LocalLayoutDirection.current
     val tagKey = (track?.id ?: title.hashCode()).toString()
 
-    var art by remember(track?.id, showAlbumArt) {
+    var art by remember(track?.id, track?.artworkUrl, showAlbumArt) {
         mutableStateOf(if (showAlbumArt) track?.let { AlbumArtCache.peek(it.id) } else null)
     }
-    LaunchedEffect(track?.id, showAlbumArt) {
+    LaunchedEffect(track?.id, track?.artworkUrl, showAlbumArt) {
         if (!showAlbumArt || track == null) {
             art = null
             return@LaunchedEffect
         }
+        val isRemote = track.contentUri.startsWith("http://", true) ||
+            track.contentUri.startsWith("https://", true)
+        val artUri = if (isRemote) track.artworkUrl else track.contentUri
+        if (artUri.isNullOrBlank()) {
+            art = null
+            return@LaunchedEffect
+        }
         if (art == null) {
-            art = AlbumArtCache.get(context, track.id, track.contentUri)
+            art = AlbumArtCache.get(context, track.id, artUri)
         }
     }
 
@@ -312,6 +320,7 @@ fun TrackSwipeRow(
                                         style = MaterialTheme.typography.titleSmall.copy(
                                             fontSize = 15.sp,
                                             letterSpacing = (-0.1).sp,
+                                            textDirection = TextDirection.Content,
                                         ),
                                         fontWeight = if (isSelected || isActive) FontWeight.Bold else FontWeight.SemiBold,
                                         maxLines = if (wrapText) Int.MAX_VALUE else 1,
@@ -335,7 +344,10 @@ fun TrackSwipeRow(
                                                         isActive -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f)
                                                         else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.86f)
                                                     },
-                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontSize = 12.sp,
+                                                        textDirection = TextDirection.Content,
+                                                    ),
                                                     maxLines = Int.MAX_VALUE,
                                                     softWrap = true,
                                                     overflow = TextOverflow.Clip,
@@ -371,7 +383,10 @@ fun TrackSwipeRow(
                                                             isActive -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f)
                                                             else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.86f)
                                                         },
-                                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                                        style = MaterialTheme.typography.bodySmall.copy(
+                                                            fontSize = 12.sp,
+                                                            textDirection = TextDirection.Content,
+                                                        ),
                                                         maxLines = 1,
                                                         softWrap = false,
                                                         overflow = TextOverflow.Ellipsis,

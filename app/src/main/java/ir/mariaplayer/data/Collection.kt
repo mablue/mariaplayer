@@ -37,7 +37,10 @@ data class Collection(
     }
 
     val isParametric: Boolean
-        get() = rule !is CollectionRule.Manual && rule !is CollectionRule.All
+        get() = rule !is CollectionRule.Manual && rule !is CollectionRule.All && rule !is CollectionRule.Feed
+
+    val isFeed: Boolean
+        get() = rule is CollectionRule.Feed
 
     fun displayLabel(strings: ir.mariaplayer.i18n.AppStrings): String =
         if (id == CollectionRepository.ALL_ID && (label == "All" || label.isBlank())) {
@@ -57,6 +60,10 @@ sealed interface CollectionRule {
 
     data class Manual(val trackIds: List<Long>) : CollectionRule {
         override fun matches(track: Track, ctx: RuleEvalContext) = track.id in trackIds
+    }
+
+    data class Feed(val feedId: String) : CollectionRule {
+        override fun matches(track: Track, ctx: RuleEvalContext) = false
     }
 
     data class Duration(val minMs: Long? = null, val maxMs: Long? = null) : CollectionRule {

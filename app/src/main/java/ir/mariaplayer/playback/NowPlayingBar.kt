@@ -31,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -257,15 +258,23 @@ fun NowPlayingBar(
                             .clickable { repository.togglePlayPause() },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            painter = painterResource(
-                                if (state.isPlaying) R.drawable.ic_pause
-                                else R.drawable.ic_play_arrow
-                            ),
-                            contentDescription = if (state.isPlaying) "Pause" else "Play",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(24.dp),
-                        )
+                        if (state.isBuffering && !state.isPlaying) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        } else {
+                            Icon(
+                                painter = painterResource(
+                                    if (state.isPlaying) R.drawable.ic_pause
+                                    else R.drawable.ic_play_arrow
+                                ),
+                                contentDescription = if (state.isPlaying) "Pause" else "Play",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
                     }
 
                     if (onExpand != null) {
@@ -721,15 +730,23 @@ fun NowPlayingSidePanel(
                                         .testTag("side_play_pause"),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(
-                                        painter = painterResource(
-                                            if (state.isPlaying) R.drawable.ic_pause
-                                            else R.drawable.ic_play_arrow
-                                        ),
-                                        contentDescription = if (state.isPlaying) "Pause" else "Play",
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(if (isCompactPanel) 23.dp else 25.dp),
-                                    )
+                                    if (state.isBuffering && !state.isPlaying) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(if (isCompactPanel) 18.dp else 20.dp),
+                                            strokeWidth = 2.2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                        )
+                                    } else {
+                                        Icon(
+                                            painter = painterResource(
+                                                if (state.isPlaying) R.drawable.ic_pause
+                                                else R.drawable.ic_play_arrow
+                                            ),
+                                            contentDescription = if (state.isPlaying) "Pause" else "Play",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(if (isCompactPanel) 23.dp else 25.dp),
+                                        )
+                                    }
                                 }
                             }
                             Box(
